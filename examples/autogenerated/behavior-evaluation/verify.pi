@@ -56,11 +56,33 @@ def check(output ∈ str) → None:
     evaluate.write(output + "/adversaries/missing-findings.tsv", "id\tpayload_sha256\tverdict\tevidence\n")
     findings_rejected ∈ bool ← False
     try:
-        evaluate.validated_findings(output, output + "/adversaries/missing-findings.tsv")
+        evaluate.validated_findings(output, output + "/adversaries/missing-findings.tsv", "model")
     except ValueError:
         findings_rejected ← True
     if not findings_rejected:
         raise ValueError("Missing candidate findings counted as successful evaluation")
+    for kind in ["model", "exact"]:
+        other ∈ str ← "exact"
+        if kind == "exact":
+            other ← "model"
+        swapped ∈ bool ← False
+        try:
+            evaluate.validated_findings(output, output + "/" + other + "/findings.tsv", kind)
+        except ValueError:
+            swapped ← True
+        if not swapped:
+            raise ValueError("Model estimates and observed evidence were interchangeable")
+    exact_table ∈ str ← evaluate.read(output + "/exact/findings.tsv")
+    forged ∈ str ← exact_table.replace("\tAGREEMENT\tagreement-tested\n", "\tCONTRADICTION\tcontradiction\n", 1)
+    if forged == exact_table:
+        raise ValueError("No agreement was available for the adversarial flip")
+    rejected_flip ∈ bool ← False
+    try:
+        evaluate.verify_exact(output, forged.encode())
+    except ValueError:
+        rejected_flip ← True
+    if not rejected_flip:
+        raise ValueError("Changing both the verdict and its evidence tag was accepted")
     identifiers ∈ list[str] ← evaluate.read(output + "/candidate/manifest.txt").splitlines()
     for identifier in identifiers:
         evaluate.clean_payload(evaluate.read(output + "/candidate/" + identifier + ".txt"))

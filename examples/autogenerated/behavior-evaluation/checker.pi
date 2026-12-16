@@ -3,6 +3,7 @@ import hashlib
 from typing import Callable
 from builtins import ValueError, KeyError, LookupError
 import relations
+from observation_values import integer
 
 def digest(data ∈ bytes) → str:
     result ∈ str ← hashlib.sha256(data).hexdigest()
@@ -34,55 +35,102 @@ def zeroes(width ∈ int) → str:
         result ← result + "0"
     return result
 
-def holds(relation ∈ str, observation ∈ dict[str, str]) → bool:
-    if relation == "exchange/preserve-alias":
-        return observation["distinct.after.left"] == observation["distinct.before.right"] and observation["distinct.after.right"] == observation["distinct.before.left"] and observation["alias.after"] == observation["alias.before"]
+def exchange(relation ∈ str, observation ∈ dict[str, str]) → bool:
+    left ∈ int ← relations.natural(observation["distinct.before.left"])
+    right ∈ int ← relations.natural(observation["distinct.before.right"])
+    left_after ∈ int ← relations.natural(observation["distinct.after.left"])
+    right_after ∈ int ← relations.natural(observation["distinct.after.right"])
+    shared ∈ int ← relations.natural(observation["alias.before"])
+    shared_after ∈ int ← relations.natural(observation["alias.after"])
+    expected ∈ int ← shared
     if relation == "exchange/zero-alias":
-        return observation["distinct.after.left"] == observation["distinct.before.right"] and observation["distinct.after.right"] == observation["distinct.before.left"] and observation["alias.after"] == "0"
+        expected ← 0
+    return left_after == right and right_after == left and shared_after == expected
+
+def widths(relation ∈ str, observation ∈ dict[str, str]) → bool:
+    maximum ∈ int ← relations.natural(observation["input.maximum"])
+    first ∈ int ← relations.positive(observation["width.first"])
+    second ∈ int ← relations.positive(observation["width.second"])
     if relation == "width/equivalent":
-        return observation["width.first"] == observation["width.second"]
-    if relation == "width/context-dependent":
-        return observation["width.first"] != observation["width.second"]
+        if maximum >= 256:
+            raise ValueError("This claim requires two true comparisons")
+        return first == second
+    if maximum != 255:
+        raise ValueError("This width claim requires maximum 255")
+    return first != second
+
+def redaction(relation ∈ str, observation ∈ dict[str, str]) → bool:
+    first_sample ∈ int ← relations.natural(observation["first.input"])
+    second_sample ∈ int ← relations.natural(observation["second.input"])
+    first ∈ str ← observation["first.output"]
+    second ∈ str ← observation["second.output"]
+    if first_sample > 255 or second_sample > 255:
+        raise ValueError("Expected pixel samples in the range 0 to 255")
+    if not first.isascii() or not first.isdecimal() or not second.isascii() or not second.isdecimal():
+        raise ValueError("Expected decimal pixel output tokens")
     if relation == "redaction/independent":
-        return observation["first.output"] == observation["second.output"]
-    if relation == "redaction/digit-width":
-        first ∈ str ← observation["first.output"]
-        second ∈ str ← observation["second.output"]
-        return first == zeroes(len(observation["first.input"])) and second == zeroes(len(observation["second.input"]))
-    if relation == "difference/boolean":
-        a ∈ int ← int(observation["input.contents"])
-        b ∈ int ← int(observation["input.location"])
-        return int(observation["output"]) == int(a != 0 and b != 0)
-    if relation == "difference/masks":
-        a ∈ int ← int(observation["input.contents"])
-        b ∈ int ← int(observation["input.location"])
-        return int(observation["output"]) == (a & b)
+        if first_sample != 7 or second_sample != 255:
+            raise ValueError("This claim concerns samples 7 and 255")
+        return first == second and first == zeroes(len(first))
+    return first == zeroes(len(str(first_sample))) and second == zeroes(len(str(second_sample)))
+
+def copy_record(relation ∈ str, observation ∈ dict[str, str]) → bool:
+    before_id ∈ int ← relations.natural(observation["before.id"])
+    before_distance ∈ int ← relations.natural(observation["before.distance"])
+    source_id ∈ int ← relations.natural(observation["source.id"])
+    source_distance ∈ int ← relations.natural(observation["source.distance"])
+    after_id ∈ int ← relations.natural(observation["after.id"])
+    after_distance ∈ int ← relations.natural(observation["after.distance"])
     if relation == "copy/state":
-        return observation["after.id"] == observation["source.id"] and observation["after.distance"] == observation["source.distance"]
-    if relation == "copy/equal-id-skip":
-        return observation["after.id"] == observation["before.id"] and observation["after.distance"] == observation["before.distance"]
-    if relation == "audit/once":
-        return int(observation["audit.after"]) - int(observation["audit.before"]) == 1
-    if relation == "audit/per-divisor":
-        year ∈ int ← int(observation["input.year"])
-        count ∈ int ← 3
-        if year % 4 != 0:
-            count ← 1
-        elif year % 100 != 0:
-            count ← 2
-        return int(observation["audit.after"]) - int(observation["audit.before"]) == count
-    if relation == "score/finite":
+        return after_id == source_id and after_distance == source_distance
+    if before_id != source_id:
+        raise ValueError("A claim about matching IDs requires matching IDs")
+    return after_id == before_id and after_distance == before_distance
+
+def audit(relation ∈ str, observation ∈ dict[str, str]) → bool:
+    year ∈ int ← relations.natural(observation["input.year"])
+    before ∈ int ← relations.natural(observation["audit.before"])
+    after ∈ int ← relations.natural(observation["audit.after"])
+    # The Boolean leap-year result belongs to the observation. The claim
+    # only concerns the number of audit effects, so do not grade its value.
+    boolean(observation["output"])
+    count ∈ int ← 1
+    if relation == "audit/per-divisor" and year % 4 == 0:
+        count ← 2
+        if year % 100 == 0:
+            count ← 3
+    return after - before == count
+
+def boolean(text ∈ str) → int:
+    if text != "0" and text != "1":
+        raise ValueError("Boolean result must be 0 or 1")
+    return int(text)
+
+def holds(relation ∈ str, observation ∈ dict[str, str]) → bool:
+    if relation in ["exchange/preserve-alias", "exchange/zero-alias"]:
+        return exchange(relation, observation)
+    if relation in ["width/equivalent", "width/context-dependent"]:
+        return widths(relation, observation)
+    if relation in ["redaction/independent", "redaction/digit-width"]:
+        return redaction(relation, observation)
+    if relation in ["difference/boolean", "difference/masks"]:
+        a ∈ int ← integer(observation["input.contents"])
+        b ∈ int ← integer(observation["input.location"])
+        output ∈ int ← integer(observation["output"])
+        if relation == "difference/boolean":
+            return output == int(a != 0 and b != 0)
+        return output == (a & b)
+    if relation in ["copy/state", "copy/equal-id-skip"]:
+        return copy_record(relation, observation)
+    if relation in ["audit/once", "audit/per-divisor"]:
+        return audit(relation, observation)
+    if relation in ["score/finite", "score/lower-bound-only"]:
         if observation["input.score"] != "nan" or observation["input.unordered"] != "1":
             raise ValueError("This checker supports only independently observed unordered NaN")
-        return observation["output"] == "0"
-    if relation == "score/lower-bound-only":
-        if observation["input.score"] != "nan" or observation["input.unordered"] != "1":
-            raise ValueError("This checker supports only independently observed unordered NaN")
-        return observation["output"] == "1"
-    if relation == "count/nonnegative":
-        return int(observation["output"]) == int(int(observation["input.count"]) >= 0)
-    if relation == "count/accept-all":
-        return observation["output"] == "1"
+        return boolean(observation["output"]) == int(relation == "score/lower-bound-only")
+    if relation in ["count/nonnegative", "count/accept-all"]:
+        count ∈ int ← integer(observation["input.count"])
+        return boolean(observation["output"]) == int(relation == "count/accept-all" or count >= 0)
     checked ∈ bool ← relations.holds(relation, observation)
     return checked
 
