@@ -1,4 +1,5 @@
 """Ordered, finite probes shared by all implementations in one comparison."""
+import dis
 from builtins import list, type, abs
 
 def unary() → list[list[int]]:
@@ -30,9 +31,22 @@ def counts() → list[list[int]]:
                     rows.append([count, width])
     return rows
 
+def known_integers(function ∈ object) → list[object]:
+    constants ∈ list[object] ← list(function.__code__.co_consts)
+    # Inspect only names the function loads directly. Do not walk module
+    # attributes, call helpers or coerce objects to uncover a threshold.
+    namespace ∈ dict[str, object] ← function.__globals__
+    instructions ∈ list[object] ← list(dis.get_instructions(function))
+    for instruction in instructions:
+        if str(instruction.opname) == "LOAD_GLOBAL":
+            name ∈ str ← str(instruction.argval)
+            if name in namespace and type(namespace[name]) == int:
+                constants.append(namespace[name])
+    return constants
+
 def thresholds(function ∈ object) → list[int]:
     result ∈ list[int] ← []
-    constants ∈ list[object] ← list(function.__code__.co_consts)
+    constants ∈ list[object] ← known_integers(function)
     for constant in constants:
         if type(constant) == int:
             value ∈ int ← int(constant)
