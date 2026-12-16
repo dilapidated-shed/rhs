@@ -50,9 +50,11 @@ def challenge(folder ∈ str, behavior ∈ str, rows ∈ list[dict[str, object]]
     output ∈ str ← process.stderr
     if int(output.count("𝕽 ")) != len(verdicts) or "execution-failure" in output or int(output.count("failed 0")) != len(verdicts):
         raise AssertionError(output)
-    count ∈ str ← "72"
-    if behavior in ["WORD", "DWORD"]:
+    count ∈ str ← "135"
+    if behavior == "WORD":
         count ← "13"
+    if behavior == "DWORD":
+        count ← "14"
     for name in verdicts:
         if not ("𝕽 " + name + " " + verdicts[name] + " completed " + count + " failed 0" in output):
             raise AssertionError(name + " " + output)

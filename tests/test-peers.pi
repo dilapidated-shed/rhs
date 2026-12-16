@@ -1,0 +1,76 @@
+"""A held-out implementation must respond to changed examples and missing evidence."""
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from builtins import AssertionError, list
+
+args ∈ list[str] ← list(sys.argv)
+root ∈ str ← args[1]
+ithon ∈ str ← args[2]
+
+def check(training ∈ str, candidates ∈ str, expected ∈ list[str], success ∈ bool) → None:
+    command ∈ list[str] ← [ithon, root + "/probe.pi", "--peers", training, candidates]
+    process ∈ object ← subprocess.run(command, capture_output=True, text=True, timeout=20)
+    diagnostics ∈ str ← process.stderr
+    if str(process.stdout) != "" or (int(process.returncode) == 0) != success:
+        raise AssertionError(diagnostics)
+    for item in expected:
+        if not (item in diagnostics):
+            raise AssertionError("missing " + item + " in " + diagnostics)
+
+def change_examples(directory ∈ str) → None:
+    examples ∈ str ← directory + "/training.pi"
+    candidates ∈ str ← directory + "/candidate.pi"
+    Path(candidates).write_text("""
+def cbSample(x ∈ int, y ∈ int) → int:
+    return x + y
+""")
+    first ∈ str ← """
+def cbFrame(x ∈ int, y ∈ int) → int:
+    return y + x
+"""
+    second ∈ str ← """
+def cbPacket(x ∈ int, y ∈ int) → int:
+    return x + y
+"""
+    Path(examples).write_text(first + second)
+    check(examples, candidates, ["cbSample agreement-tested", "peers cbFrame cbPacket"], True)
+    Path(examples).write_text(str((first + second).replace("+", "\u00d7")))
+    check(examples, candidates, ["cbSample contradiction", "[0, 1] expected 0, observed 1"], True)
+    # The same name and an alias would each leak an answer into a one-example group.
+    Path(examples).write_text(first + str(Path(candidates).read_text()))
+    check(examples, candidates, ["cbSample unknown insufficient"], True)
+    Path(examples).write_text(first + "cbPacket = cbFrame\n")
+    check(examples, candidates, ["cbSample unknown insufficient"], True)
+    check(candidates, candidates, ["separate example and candidate modules"], False)
+    # A late disagreement between peers defeats even an early apparent mismatch.
+    Path(examples).write_text(first + second + """
+def cbTile(a ∈ int, b ∈ int) → int:
+    if a == 131:
+        return 99
+    return a + b
+""")
+    Path(candidates).write_text(str(Path(candidates).read_text()).replace("+", "-"))
+    check(examples, candidates, ["cbSample unknown examples disagree", "[131, 3]"], True)
+    Path(examples).write_text(first + second + """
+def cbSheet(a ∈ int, b ∈ int) → int:
+    return (a + b) // a
+""")
+    check(examples, candidates, ["cbSample unknown incomplete example cbSheet ZeroDivisionError"], True)
+    Path(examples).write_text(first + second)
+    Path(candidates).write_text("""
+def cbSample(a ∈ int, b ∈ int) → int:
+    if a == 0:
+        return b // a
+    return a + b
+""")
+    check(examples, candidates, ["cbSample execution-failure", "ZeroDivisionError"], True)
+
+check(root + "/examples/peers/training.pi", root + "/examples/peers/candidates.pi", [
+    "qxPixel contradiction", "qxPixel [1, 2] expected 2, observed 1", "qxWave agreement-tested",
+    "qxRaster [32, 8] expected 256, observed 0", "qzSample unknown insufficient"
+], True)
+with tempfile.TemporaryDirectory() as folder:
+    change_examples(str(folder))
+print("PASS changed conventions, excluded aliases and same-name examples, peer disagreement and incomplete calls")

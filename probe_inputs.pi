@@ -1,0 +1,79 @@
+"""Ordered, finite probes shared by all implementations in one comparison."""
+from builtins import list, type, abs
+
+def unary() → list[list[int]]:
+    rows ∈ list[list[int]] ← []
+    for value in [0, 1, -1, 2, -2, 3, 7, 65535, 65536, 65537, 4294967295, 4294967296, 4295032834]:
+        rows.append([value])
+    return rows
+
+def pairs() → list[list[int]]:
+    rows ∈ list[list[int]] ← []
+    values ∈ list[int] ← [0, 1, -1, 2, -2, 3, 7]
+    for left in values:
+        for right in values:
+            rows.append([left, right])
+    return rows
+
+def counts() → list[list[int]]:
+    rows ∈ list[list[int]] ← []
+    factors ∈ list[int] ← [1, 2, 3, 4, 5, 8]
+    for left in [0, 1, 2, 3, 4, 6, 7, 9, 15, 16, 17, 23]:
+        for right in factors:
+            rows.append([left, right])
+    # Cross a product boundary, even if neither operand is a boundary.
+    for limit in [32, 256, 65536, 4294967296]:
+        for width in factors:
+            last ∈ int ← (limit - 1) // width
+            for count in [last, last + 1, last + 2]:
+                if not rows.__contains__([count, width]):
+                    rows.append([count, width])
+    return rows
+
+def thresholds(function ∈ object) → list[int]:
+    result ∈ list[int] ← []
+    constants ∈ list[object] ← list(function.__code__.co_consts)
+    for constant in constants:
+        if type(constant) == int:
+            value ∈ int ← int(constant)
+            if int(abs(value)) <= 4294967296 and not result.__contains__(value):
+                result.append(value)
+                if len(result) == 12:
+                    break
+    return result
+
+def neighbors(rows ∈ list[list[int]], cutoff ∈ int, arity ∈ int, signed ∈ bool) → None:
+    for value in [cutoff - 1, cutoff, cutoff + 1]:
+        if arity == 1:
+            if not rows.__contains__([value]):
+                rows.append([value])
+            continue
+        if signed and int(abs(value)) > 65536:
+            continue
+        if signed or value >= 0:
+            if not rows.__contains__([value, 3]):
+                rows.append([value, 3])
+        if (signed or value > 0) and int(abs(value)) <= 4096:
+            if not rows.__contains__([7, value]):
+                rows.append([7, value])
+
+def size(values ∈ list[int]) → int:
+    total ∈ int ← 0
+    for value in values:
+        total ← total + int(abs(value))
+    return total
+
+def samples(arity ∈ int, signed ∈ bool, functions ∈ list[object]) → list[list[int]]:
+    rows ∈ list[list[int]] ← []
+    if arity == 1:
+        rows ← unary()
+    elif signed:
+        rows ← pairs()
+    else:
+        rows ← counts()
+    for function in functions:
+        for cutoff in thresholds(function):
+            neighbors(rows, cutoff, arity, signed)
+    # Prefer the witness with smallest sum of absolute inputs among the probes.
+    rows.sort(key=size)
+    return rows

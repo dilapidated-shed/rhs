@@ -20,55 +20,110 @@ program. A warning looks like this.
 ```
 
 The observer uses the pinned Ithon frontend's checked tree for locations
-and its program runner for execution. It snapshots the relevant integer
-locals before a single-line assignment or on function entry and reads
-the value after the assignment or on return. It never calls an observed
-function a second time. It writes diagnostics to standard error and leaves
-the program's output and exit status alone. By default it shows the first
-warning per site and status. Counts are observations, so loops and callers
-can produce correlated results.
+and its program runner for execution. For a direct call like
+`cbPayload ← measure(3, 2)`, it captures the parameters of the actual
+local function at entry, even when the function itself has an unfamiliar
+name. It never calls the function again. A caller's unrelated
+`element_count` and `bytes_per_element` cannot explain that call.
+If a call is imported, composite or otherwise untraceable, RHS withholds
+judgment about the assignment. For expressions without calls it snapshots
+local facts before the assignment. These can still describe a different
+buffer in the same scope.
 
-The current thread and entry file are in scope. It can follow simple
-single-name assignments on their own lines. It skips multi-statement
-lines, multi-line bindings, writes through containers and imported modules.
-It needs the host trace hook. It is for trusted code. It cannot certify
-that a program did not tamper with tracing. Missing facts, unsupported
-values and unrecognized names provide no evidence of agreement.
+Diagnostics go to standard error. The program keeps its output and exit
+status. By default RHS shows the first warning per site and status.
+Counts are observations, so loops and callers can produce correlated
+results. Only the current thread and entry file are in scope. It can
+follow simple single-name assignments on their own lines. It skips
+multi-statement lines, multi-line bindings, writes through containers and
+imported modules. It needs the host trace hook and trusted code. A program
+can tamper with tracing.
+
+## Check a convention by example
+
+Run `../ithon/ithon probe.pi --peers examples/peers/training.pi examples/peers/candidates.pi`.
+The [examples](../examples/peers/training.pi) agree on a calculation.
+Each [candidate](../examples/peers/candidates.pi) has a new stem. Both
+files use opaque parameter names. The comparison uses only positional
+arguments and returned integers, with no table assigning a meaning to `qx`.
+
+| Candidate | Smallest discrepancy found, or remaining evidence |
+| --- | --- |
+| `qxPixel` | On (1, 2), both examples return 2 and this function returns 1. |
+| `qxWave` | Matches both examples on all 135 tested pairs. |
+| `qxRaster` | On (32, 8), both examples return 256 and this function returns 0. |
+| `qzSample` | Unknown. No examples with the prefix `qz`. |
+
+RHS takes the text preceding the last capitalized stem as the prefix.
+It requires at least two other local function definitions of the same
+arity in a separate module. It excludes aliases and the candidate's exact
+name. If any eligible example fails or the examples disagree anywhere
+in the sweep, RHS withholds the entire judgment. Candidate errors are
+reported separately. A mismatch establishes divergence from those examples.
+Two examples can share a mistake, so agreement alone cannot establish what
+the author intended. This mode assumes positional inputs have the same roles
+across the group. It handles one or two positional integers and an integer
+result. It does not infer parameter permutations.
+
+[The transfer test](../tests/hungarian_grounding/test-peers.pi) uses the
+historical training edges to generate two example functions per available
+prefix. Their implementations differ. It runs held-out stems in other
+modules and repeats the test with opaque prefixes. No example of element
+count is supplied, including for its familiar spelling. The withheld cases
+include both matching and conflicting implementations.
+
+| Spelling | Matches | Conflicts | Unknown |
+| --- | ---: | ---: | ---: |
+| Abbreviated | 24 | 36 | 8 |
+| Full words | 24 | 36 | 8 |
+| Opaque replacement | 24 | 36 | 8 |
+
+The 204 trials repeat the same 68 computations under three spellings.
+They use public, constructed examples. [Additional controls](../tests/test-peers.pi)
+hold the candidate fixed, change the convention of `cb` from addition to
+multiplication, and force missing, duplicated, failing and contradictory
+examples.
 
 ## Search for an input
 
-`../ithon/ithon probe.pi examples/buffer.pi` imports the module and
-exercises supported functions on a fixed set of inputs. The first mismatch
-is one element of width two. The function returns 1 and the name implies 2.
-Use this mode only for trusted modules intended to be imported and for
-functions safe to call repeatedly. Import-time effects still run.
+Use active probes only with trusted, importable modules and pure functions
+that are cheap to call repeatedly on the entire range. Import-time effects
+still run. The runner has no execution sandbox or per-call timeout.
 
-| Name or prefix plus capitalized stem | Required integer facts, in argument order | Interpretation |
+`../ithon/ithon probe.pi examples/buffer.pi` uses these declared rules.
+
+| Name or prefix plus capitalized stem | Integer facts | Interpretation |
 | --- | --- | --- |
 | `cb`, `ByteCount`, or exact `byte_count` | `element_count`, `bytes_per_element` | Product |
 | `ce`, `ElementCount`, or function `element_count` | Same | Number of elements |
 | `i`, `Index` | `linear_index`, `columns` | Zero-based linear index |
 | `rw`, `RowNumber`, or exact `row_number` | Same | Row-major quotient |
 | `col`, `ColumnNumber`, or exact `column_number` | Same | Row-major remainder |
-| `w`, `Unsigned16BitValue` | `input_value` | Low 16 bits |
-| `dw`, `Unsigned32BitValue` | `input_value` | Low 32 bits |
-| Exact `sign`, `absolute_value`, `square`, `cube` | `value` | Integer sign, magnitude, second or third power |
+| `w`, `Unsigned16BitValue` | `input_value` or one integer argument | Low 16 bits |
+| `dw`, `Unsigned32BitValue` | `input_value` or one integer argument | Low 32 bits |
+| Exact `sign`, `absolute_value`, `square`, `cube` | `value` or one integer argument | Integer sign, magnitude, second or third power |
 
 An element count or index must be nonnegative. Widths and column counts
 must be positive. The assignment `element_count` is an input fact and
-never serves as its own reference. The convention assumes the named
-facts refer to the value being computed. A scope containing unrelated
-buffers can give misleading warnings. Other callers can pass a specific
-set of facts directly to `rhs_names.assess(name, inputs, actual)`.
+never serves as its own reference. The probe accepts named binary inputs
+in either order. Unary functions can use any parameter name. Other callers
+can pass a specific set of facts directly to `rhs_names.assess(name, inputs, actual)`.
 
-To compare two arbitrary local functions instead, use
+To compare two arbitrary local functions, use
 `../ithon/ithon probe.pi MODULE.pi REFERENCE_NAME IMPLEMENTATION_NAME`.
 Both must take the same number of positional integers, one or two, and
-return an integer. The first supplies the expected value. The search
-runs 13 unary cases or 49 binary pairs. A failed call counts separately,
-including division by zero. A disagreement gives a concrete witness.
-Agreement covers only completed inputs. Neither mode checks side effects
-or proves a universal identity.
+return an integer. The first supplies the expected value. Arguments are
+matched by position.
+
+[Probe inputs](../probe_inputs.pi) start with 13 unary values, 49 signed
+pairs in explicit pair mode, or 135 nonnegative count and positive width
+pairs for declared names and peers. The last set crosses products of 32,
+256, 65,536 and 4,294,967,296 at six widths. The search also tests neighbors
+of up to 12 compiled integer constants per function, with bounded argument
+sizes. Every implementation receives the same trial set. The first
+discrepancy minimizes the sum of absolute inputs among those tested.
+A failed call counts separately, including division by zero. Neither mode
+checks side effects or proves a universal identity.
 
 ## Replaying the naming experiment
 

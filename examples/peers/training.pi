@@ -1,0 +1,6 @@
+"""Two worked examples for a convention absent from the name dictionary."""
+def qxPacket(x ∈ int, y ∈ int) → int:
+    return x × y
+
+def qxFrame(x ∈ int, y ∈ int) → int:
+    return y × x

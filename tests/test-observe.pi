@@ -99,6 +99,66 @@ print(square)
     details ∈ str ← run(folder, ["--all", path], 0, "9\n")
     events(details, path, ["5 assignment square agreement-tested"])
 
+def direct_calls(folder ∈ str) → None:
+    path ∈ str ← folder + "/direct.pi"
+    Path(path).write_text("""\
+def measure(bytes_per_element ∈ int, element_count ∈ int) → int:
+    print("called", bytes_per_element, element_count)
+    result ∈ int ← bytes_per_element × element_count
+    element_count ← 0
+    return result
+def length(element_count ∈ int, bytes_per_element ∈ int) → int:
+    return element_count
+cbFirst ∈ int ← measure(2, 3)
+element_count ∈ int ← 7
+bytes_per_element ∈ int ← 4
+cbSecond ∈ int ← measure(2, 3)
+cbThird ∈ int ← length(28, 4)
+cbNested ∈ int ← measure(4, measure(2, 3))
+print(cbFirst, cbSecond, cbThird, cbNested)
+""")
+    output ∈ str ← "called 2 3\ncalled 2 3\ncalled 2 3\ncalled 4 6\n6 6 28 24\n"
+    details ∈ str ← run(folder, ["--all", path], 0, output)
+    events(details, path, [
+        "8 assignment cbFirst agreement-tested", "11 assignment cbSecond agreement-tested",
+        "12 assignment cbThird contradiction", "13 assignment cbNested agreement-tested"
+    ])
+    require("112" in details and "element_count=28" in details, "used unrelated caller locals")
+
+def unary_calls(folder ∈ str) → None:
+    path ∈ str ← folder + "/unary.pi"
+    Path(path).write_text("""\
+def square(x ∈ int) → int:
+    return x + x
+def power(n ∈ int) → int:
+    return n × n × n
+value ∈ int ← 2
+cube ∈ int ← power(3)
+print(square(3), cube)
+""")
+    details ∈ str ← run(folder, ["--all", path], 0, "6 27\n")
+    events(details, path, ["6 assignment cube agreement-tested", "2 return square contradiction"])
+
+def unavailable_inputs(folder ∈ str) → None:
+    path ∈ str ← folder + "/unsupported.pi"
+    Path(path).write_text("""\
+def product(a ∈ int, b ∈ int) → int:
+    return a × b
+def measure(element_count ∈ int, bytes_per_element ∈ int) → int:
+    return element_count × bytes_per_element
+element_count ∈ int ← 2
+bytes_per_element ∈ int ← 3
+cbMissing ∈ int ← product(2, 3)
+cbComposite ∈ int ← measure(2, 3) + 1
+cbBuiltin ∈ int ← int(measure(2, 3))
+print(cbMissing, cbComposite, cbBuiltin)
+""")
+    details ∈ str ← run(folder, ["--all", path], 0, "6 7 6\n")
+    events(details, path, [
+        "7 assignment cbMissing unknown", "8 assignment cbComposite unknown",
+        "9 assignment cbBuiltin unknown"
+    ])
+
 def incomplete_claims(folder ∈ str) → None:
     path ∈ str ← folder + "/incomplete.pi"
     Path(path).write_text("""\
@@ -175,9 +235,12 @@ with tempfile.TemporaryDirectory() as temporary:
     buffer_example(folder)
     arguments_and_effects(folder)
     recursive_calls(folder)
+    direct_calls(folder)
+    unary_calls(folder)
+    unavailable_inputs(folder)
     incomplete_claims(folder)
     errors(folder)
     failed_assignment(folder)
     nested_expression(folder)
     return_events(folder)
-print("PASS observer examples, arguments, effects, recursion, missing facts and errors")
+print("PASS observer examples, arguments, effects, recursion, call attribution, missing facts and errors")

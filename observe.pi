@@ -4,6 +4,7 @@ import dis
 import hashlib
 import sys
 from pathlib import Path
+from types import FunctionType
 from builtins import id, dict, list, type, isinstance, ValueError, RuntimeError, globals
 from ithon_frontend import check_source
 from ithon_run import _run_source
@@ -11,6 +12,7 @@ import rhs_names
 
 # Keep only the facts needed for pending observations, never references to frames.
 assignments ∈ dict[int, str] ← {}
+calls ∈ dict[int, str] ← {}
 pending ∈ dict[int, int] ← {}
 before ∈ dict[int, dict[str, int]] ← {}
 arguments ∈ dict[int, dict[str, int]] ← {}
@@ -44,6 +46,16 @@ def plan(source ∈ str, path ∈ str) → None:
             if isinstance(target, ast.Name):
                 name ∈ str ← target.id
                 assignments[line] ← name
+                # Keep local facts for ordinary expressions only. Composite
+                # calls have no single callee whose inputs justify the result.
+                if isinstance(expression, ast.Call) and isinstance(expression.func, ast.Name):
+                    calls[line] ← expression.func.id
+                else:
+                    parts ∈ list[object] ← list(ast.walk(expression))
+                    for part in parts:
+                        if isinstance(part, ast.Call):
+                            calls[line] ← ""
+                            break
 
 def snapshot(name ∈ str, scope ∈ dict[str, object]) → dict[str, int]:
     inputs ∈ dict[str, int] ← {}
@@ -53,6 +65,36 @@ def snapshot(name ∈ str, scope ∈ dict[str, object]) → dict[str, int]:
             value ∈ int ← scope.get(key)
             inputs[key] ← value
     return inputs
+
+def entry_inputs(name ∈ str, frame ∈ object) → dict[str, int]:
+    # A closure can have unrelated free variables in f_locals. Only the
+    # actual parameters are eligible to explain a function result.
+    code ∈ object ← frame.f_code
+    arity ∈ int ← int(code.co_argcount) + int(code.co_kwonlyargcount)
+    names ∈ list[str] ← list(code.co_varnames)
+    scope ∈ dict[str, object] ← frame.f_locals
+    parameters ∈ dict[str, object] ← {}
+    for key in names[:arity]:
+        parameters[key] ← scope.get(key)
+    keys ∈ list[str] ← rhs_names.parameters(rhs_names.meaning(name))
+    if len(keys) == 1 and arity == 1 and not (int(code.co_flags) & 12):
+        parameters[keys[0]] ← parameters[names[0]]
+    return snapshot(name, parameters)
+
+def capture_direct_call(frame ∈ object) → None:
+    caller ∈ object ← frame.f_back
+    identity ∈ int ← id(caller)
+    if not pending.__contains__(identity):
+        return
+    line ∈ int ← pending[identity]
+    callee ∈ str ← calls.get(line, "")
+    if callee == "":
+        return
+    # Other calls on this line may be evaluating arguments. Resolve only a
+    # bare function name, without re-running expressions or reading attributes.
+    function ∈ object ← caller.f_locals.get(callee, caller.f_globals.get(callee))
+    if type(function) == FunctionType and int(id(function.__code__)) == int(id(frame.f_code)):
+        before[identity] ← entry_inputs(assignments[line], frame)
 
 def emit(kind ∈ str, name ∈ str, line ∈ int, inputs ∈ dict[str, int], actual ∈ object) → None:
     result ∈ dict[str, str] ← rhs_names.unknown(name, "expected an integer result")
@@ -91,7 +133,10 @@ def start_assignment(identity ∈ int, scope ∈ dict[str, object], line ∈ int
             counters["unrecognized"] ← counters["unrecognized"] + 1
         else:
             pending[identity] ← line
-            before[identity] ← snapshot(name, scope)
+            if line in calls:
+                before[identity] ← {}
+            else:
+                before[identity] ← snapshot(name, scope)
 
 def trace(frame ∈ object, event ∈ str, value ∈ object) → object:
     filename ∈ str ← frame.f_code.co_filename
@@ -103,8 +148,9 @@ def trace(frame ∈ object, event ∈ str, value ∈ object) → object:
     if function != "<module>" and function.startswith("<"):
         return None
     if event == "call":
+        capture_direct_call(frame)
         if str(rhs_names.meaning(function)) != "":
-            arguments[identity] ← snapshot(function, frame.f_locals)
+            arguments[identity] ← entry_inputs(function, frame)
         elif function != "<module>":
             counters["unrecognized"] ← counters["unrecognized"] + 1
         return trace

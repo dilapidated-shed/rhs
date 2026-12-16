@@ -1,77 +1,21 @@
-"""Find small integer counterexamples in a trusted, side-effect-free Ithon module."""
-import hashlib
-import inspect
-import importlib.util
+"""Find integer counterexamples in trusted, side-effect-free Ithon modules."""
 import sys
-from pathlib import Path
+import inspect
 from builtins import ValueError, Exception, list, dict, type, getattr, vars, id
-from ithon_run import IthonSourceLoader
+from probe_functions import load, signature, call, report
+from probe_inputs import samples
+from probe_peers import check_peers
 import rhs_names
 
-def load(path ∈ str) → object:
-    if str(Path(path).suffix) != ".pi":
-        raise ValueError("Supply an Ithon module")
-    loader ∈ object ← IthonSourceLoader("_rhs_subject", path)
-    spec ∈ object ← importlib.util.spec_from_file_location("_rhs_subject", path, loader=loader)
-    module ∈ object ← importlib.util.module_from_spec(spec)
-    source ∈ bytes ← Path(path).read_bytes()
-    print("𝕊 " + str(hashlib.sha256(source).hexdigest()) + " " + path, file=sys.stderr)
-    sys.path.insert(0, str(Path(path).resolve().parent))
-    sys.modules.setdefault("_rhs_subject", module)
-    loader.exec_module(module)
-    if source != bytes(Path(path).read_bytes()):
-        raise ValueError("Source changed during import")
-    return module
-
-def signature(function ∈ object) → list[str]:
-    if not inspect.isfunction(function) or str(function.__module__) != "_rhs_subject":
-        return []
-    code ∈ object ← function.__code__
-    names ∈ list[str] ← list(code.co_varnames)
-    count ∈ int ← code.co_argcount
-    if count < 1 or count > 2 or int(code.co_kwonlyargcount) != 0:
-        return []
-    if int(code.co_flags) & 12 or inspect.iscoroutinefunction(function) or inspect.isgeneratorfunction(function):
-        return []
-    types ∈ dict[str, str] ← function.__annotations__
-    if str(types.get("return")) != "int":
-        return []
-    for name in names[:count]:
-        if str(types.get(name)) != "int":
-            return []
-    return names[:count]
-
-def samples(facet ∈ str, arity ∈ int) → list[list[int]]:
-    rows ∈ list[list[int]] ← []
-    if arity == 1:
-        for value in [0, 1, -1, 2, -2, 3, 7, 65535, 65536, 65537, 4294967295, 4294967296, 4295032834]:
-            rows.append([value])
-        return rows
-    factors ∈ list[int] ← [1, 2, 3, 4, 5, 8]
-    values ∈ list[int] ← [0, 1, 2, 3, 4, 6, 7, 9, 15, 16, 17, 23]
-    if facet == "paired":
-        factors ← [0, 1, -1, 2, -2, 3, 7]
-        values ← [0, 1, -1, 2, -2, 3, 7]
-    for left in values:
-        for right in factors:
-            rows.append([left, right])
-    return rows
-
-def call(function ∈ object, inputs ∈ list[int]) → int:
-    if len(inputs) == 1:
-        result ∈ int ← function.__call__(inputs[0])
-    else:
-        result ∈ int ← function.__call__(inputs[0], inputs[1])
-    if type(result) != int:
-        raise ValueError("Noninteger result")
-    return result
-
-def search(name ∈ str, function ∈ object, inputs ∈ list[str], facet ∈ str, reference ∈ object) → None:
+def search(name ∈ str, function ∈ object, inputs ∈ list[str], facet ∈ str, reference ∈ object, reverse ∈ bool) → None:
     observed ∈ int ← 0
     failures ∈ int ← 0
     witness ∈ str ← ""
     failure ∈ str ← ""
-    trials ∈ list[list[int]] ← samples(facet, len(inputs))
+    sides ∈ list[object] ← [function]
+    if facet == "paired":
+        sides.append(reference)
+    trials ∈ list[list[int]] ← samples(len(inputs), facet == "paired", sides)
     for values in trials:
         facts ∈ dict[str, int] ← {}
         for index in range(len(inputs)):
@@ -81,7 +25,10 @@ def search(name ∈ str, function ∈ object, inputs ∈ list[str], facet ∈ st
                 expected ∈ int ← call(reference, values)
             else:
                 expected ∈ int ← rhs_names.predicted(facet, facts)
-            actual ∈ int ← call(function, values)
+            ordered ∈ list[int] ← values
+            if reverse:
+                ordered ← [values[1], values[0]]
+            actual ∈ int ← call(function, ordered)
             if expected != actual and witness == "":
                 witness ← str(facts) + " expected " + str(expected) + ", observed " + str(actual)
             observed ← observed + 1
@@ -89,17 +36,7 @@ def search(name ∈ str, function ∈ object, inputs ∈ list[str], facet ∈ st
             failures ← failures + 1
             if failure == "":
                 failure ← str(facts) + " " + str(type(error).__name__)
-    status ∈ str ← "agreement-tested"
-    if failures != 0:
-        status ← "execution-failure"
-    if witness != "":
-        status ← "contradiction"
-    print("𝕽", name, status, "completed", observed, "failed", failures, file=sys.stderr)
-    print("𝕋", facet, file=sys.stderr)
-    if witness != "":
-        print("𝕎", name, witness, file=sys.stderr)
-    if failures != 0:
-        print("𝕎 execution-failure", name, failure, file=sys.stderr)
+    report(name, facet, observed, failures, witness, failure)
 
 def named(module ∈ object) → None:
     functions ∈ dict[str, object] ← dict(vars(module))
@@ -109,12 +46,13 @@ def named(module ∈ object) → None:
         facet ∈ str ← rhs_names.meaning(name)
         if facet == "" or not inspect.isfunction(function):
             continue
-        inputs ∈ list[str] ← signature(function)
+        inputs ∈ list[str] ← signature(function, module)
         keys ∈ list[str] ← rhs_names.parameters(facet)
-        if inputs != keys:
+        reverse ∈ bool ← len(inputs) == 2 and len(keys) == 2 and inputs == [keys[1], keys[0]]
+        if len(inputs) != len(keys) or (len(keys) == 2 and inputs != keys and not reverse):
             print("𝕽", name, "unknown signature", file=sys.stderr)
             continue
-        search(name, function, inputs, facet, None)
+        search(name, function, keys, facet, None, reverse)
         matched ← matched + 1
     if matched == 0:
         print("𝕽 unknown — no supported named integer functions", file=sys.stderr)
@@ -122,15 +60,18 @@ def named(module ∈ object) → None:
 def compare(module ∈ object, lhs ∈ str, rhs ∈ str) → None:
     left ∈ object ← getattr(module, lhs)
     right ∈ object ← getattr(module, rhs)
-    parameters ∈ list[str] ← signature(left)
-    if not parameters or len(parameters) != len(signature(right)) or int(id(left)) == int(id(right)):
+    parameters ∈ list[str] ← signature(left, module)
+    if not parameters or len(parameters) != len(signature(right, module)) or int(id(left)) == int(id(right)):
         raise ValueError("Expected distinct one- or two-integer functions of equal arity")
-    search(lhs + " vs " + rhs, right, parameters, "paired", left)
+    search(lhs + " vs " + rhs, right, parameters, "paired", left, False)
 
 def main(args ∈ list[str]) → None:
+    if len(args) == 4 and args[1] == "--peers":
+        check_peers(args[2], args[3])
+        return
     if len(args) != 2 and len(args) != 4:
-        raise ValueError("Expected MODULE.pi [REFERENCE_NAME IMPLEMENTATION_NAME]")
-    module ∈ object ← load(args[1])
+        raise ValueError("Expected MODULE.pi [REFERENCE_NAME IMPLEMENTATION_NAME] or --peers EXAMPLES.pi CANDIDATES.pi")
+    module ∈ object ← load(args[1], "_rhs_subject")
     if len(args) == 2:
         named(module)
     else:
