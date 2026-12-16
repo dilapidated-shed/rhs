@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: isomorphisms/catfood
-          ref: 90471095201bcabeb7ef920fa0101f4e667d1454
+          ref: a8e3becbf9af1855a53f84d19902ac1df672d6c3
           path: .glyph-work/catfood
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -60,8 +60,13 @@ jobs:
           ICK: ${{ steps.ick.outputs.compiler }}
           ICK_LINK_FLAGS: ${{ steps.ick.outputs.link_flags }}
         run: make -C keyboard-glyphs check ICK="$ICK" ICK_LINK_FLAGS="$ICK_LINK_FLAGS"
+      - name: Build Grease for this host from pinned source
+        id: grease
+        uses: isomorphisms/ai-ci/grease-fixtures@76983db8e89eba874189baccad90c4aaca5cf6fd
       - name: Independent baseline and migration acceptance through FP and Kitchen
         env:
+          RHS_GREASE_EXECUTABLE: ${{ steps.grease.outputs.executable }}
+          RHS_GREASE_RECEIPT: ${{ steps.grease.outputs.receipt }}
           ICK: ${{ steps.ick.outputs.compiler }}
           ICK_SOURCE_ROOT: ${{ github.workspace }}/.ick-host-source
         shell: /home/runner/work/rhs/rhs/.glyph-work/ithon/ithon /home/runner/work/rhs/rhs/keyboard-glyphs/ci.pi {0}

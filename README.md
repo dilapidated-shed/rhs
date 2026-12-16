@@ -9,6 +9,25 @@ controlled examples with known meanings, run candidate models or other
 classifiers against them, and measure where names, descriptions, and behavior
 agree or mislead.
 
+## A concrete warning
+
+[The buffer example](examples/buffer.pi) returns the number of elements
+from a function named `cbBuffer`. Under the byte-count convention this
+looks fine for one-byte elements. Change the element width to four and
+the same function returns 7 where its name implies 28.
+
+[Observe](observe.pi) watches the actual Ithon assignments and returns.
+[Probe](probe.pi) can find a counterexample without a supplied test case.
+It can also compare two named functions on identical integer inputs when
+neither name has a known convention. [Usage and limits](docs/observed-names.md).
+
+RHS can also check a convention it has never been told. Give it
+[two examples](examples/peers/training.pi) named `qxPacket` and
+`qxFrame`. It tests [other functions](examples/peers/candidates.pi)
+with the same prefix against both examples, including at integer boundaries.
+`qxRaster(32, 8)` returns 0 where both examples return 256. For `qzSample`
+there are no examples, so the result is unknown.
+
 ## First test cases
 
 - `tests/hungarian_notation/` is the smallest controlled naming experiment: the

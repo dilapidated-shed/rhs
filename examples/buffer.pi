@@ -1,0 +1,14 @@
+"""These implementations coincide for one-byte elements."""
+def cbBuffer(element_count ∈ int, bytes_per_element ∈ int) → int:
+    return element_count
+
+def store(element_count ∈ int, bytes_per_element ∈ int) → None:
+    cbPayload ∈ int ← cbBuffer(element_count, bytes_per_element)
+    cePayload ∈ int ← element_count
+    print(cbPayload, cePayload)
+
+from builtins import globals
+environment ∈ dict[str, object] ← globals()
+if str(environment.get("__name__")) == "__main__":
+    store(7, 1)
+    store(7, 4)

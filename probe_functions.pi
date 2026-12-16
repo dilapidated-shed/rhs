@@ -1,0 +1,63 @@
+"""Run both sides on identical integer tuples in checked Ithon modules."""
+import hashlib
+import inspect
+import importlib.util
+import sys
+from pathlib import Path
+from builtins import ValueError, Exception, list, dict, type
+from ithon_run import IthonSourceLoader
+
+def load(path ∈ str, module_name ∈ str) → object:
+    if str(Path(path).suffix) != ".pi":
+        raise ValueError("Supply an Ithon module")
+    loader ∈ object ← IthonSourceLoader(module_name, path)
+    spec ∈ object ← importlib.util.spec_from_file_location(module_name, path, loader=loader)
+    module ∈ object ← importlib.util.module_from_spec(spec)
+    source ∈ bytes ← Path(path).read_bytes()
+    print("𝕊 " + str(hashlib.sha256(source).hexdigest()) + " " + path, file=sys.stderr)
+    sys.path.insert(0, str(Path(path).resolve().parent))
+    sys.modules.setdefault(module_name, module)
+    loader.exec_module(module)
+    if source != bytes(Path(path).read_bytes()):
+        raise ValueError("Source changed during import")
+    return module
+
+def signature(function ∈ object, module ∈ object) → list[str]:
+    if not inspect.isfunction(function) or str(function.__module__) != str(module.__name__):
+        return []
+    code ∈ object ← function.__code__
+    names ∈ list[str] ← list(code.co_varnames)
+    count ∈ int ← code.co_argcount
+    if count < 1 or count > 2 or int(code.co_kwonlyargcount) != 0:
+        return []
+    if int(code.co_flags) & 12 or inspect.iscoroutinefunction(function) or inspect.isgeneratorfunction(function):
+        return []
+    types ∈ dict[str, str] ← function.__annotations__
+    if str(types.get("return")) != "int":
+        return []
+    for name in names[:count]:
+        if str(types.get(name)) != "int":
+            return []
+    return names[:count]
+
+def call(function ∈ object, inputs ∈ list[int]) → int:
+    if len(inputs) == 1:
+        result ∈ int ← function.__call__(inputs[0])
+    else:
+        result ∈ int ← function.__call__(inputs[0], inputs[1])
+    if type(result) != int:
+        raise ValueError("Noninteger result")
+    return result
+
+def report(name ∈ str, facet ∈ str, observed ∈ int, failures ∈ int, witness ∈ str, failure ∈ str) → None:
+    status ∈ str ← "agreement-tested"
+    if failures != 0:
+        status ← "execution-failure"
+    if witness != "":
+        status ← "contradiction"
+    print("𝕽", name, status, "completed", observed, "failed", failures, file=sys.stderr)
+    print("𝕋", facet, file=sys.stderr)
+    if witness != "":
+        print("𝕎", name, witness, file=sys.stderr)
+    if failures != 0:
+        print("𝕎 execution-failure", name, failure, file=sys.stderr)

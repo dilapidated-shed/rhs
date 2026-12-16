@@ -1,0 +1,203 @@
+"""Run one trusted Ithon program once and warn about names with conflicting observations."""
+import ast
+import dis
+import hashlib
+import sys
+from pathlib import Path
+from types import FunctionType
+from builtins import id, dict, list, type, isinstance, ValueError, RuntimeError, globals
+from ithon_frontend import check_source
+from ithon_run import _run_source
+import rhs_names
+
+# Keep only the facts needed for pending observations, never references to frames.
+assignments ∈ dict[int, str] ← {}
+calls ∈ dict[int, str] ← {}
+pending ∈ dict[int, int] ← {}
+before ∈ dict[int, dict[str, int]] ← {}
+arguments ∈ dict[int, dict[str, int]] ← {}
+counters ∈ dict[str, int] ← {"agreement-tested": 0, "contradiction": 0, "unknown": 0, "unrecognized": 0, "execution-failure": 0}
+reported ∈ dict[str, bool] ← {}
+options ∈ dict[str, str] ← {}
+
+def plan(source ∈ str, path ∈ str) → None:
+    tree ∈ object ← check_source(source, path)
+    nodes ∈ list[object] ← list(ast.walk(tree))
+    statements ∈ dict[int, int] ← {}
+    for node in nodes:
+        if isinstance(node, ast.stmt):
+            line ∈ int ← node.lineno
+            statements[line] ← int(statements.get(line, 0)) + 1
+    for node in nodes:
+        if isinstance(node, ast.AnnAssign) or isinstance(node, ast.Assign):
+            line ∈ int ← node.lineno
+            last ∈ int ← node.end_lineno
+            expression ∈ object ← node.value
+            if statements[line] != 1 or last != line or type(expression) == type(None):
+                continue
+            target ∈ object ← node
+            if isinstance(node, ast.Assign):
+                if len(node.targets) != 1:
+                    continue
+                targets ∈ list[object] ← node.targets
+                target ← targets[0]
+            else:
+                target ← node.target
+            if isinstance(target, ast.Name):
+                name ∈ str ← target.id
+                assignments[line] ← name
+                # Keep local facts for ordinary expressions only. Composite
+                # calls have no single callee whose inputs justify the result.
+                if isinstance(expression, ast.Call) and isinstance(expression.func, ast.Name):
+                    calls[line] ← expression.func.id
+                else:
+                    parts ∈ list[object] ← list(ast.walk(expression))
+                    for part in parts:
+                        if isinstance(part, ast.Call):
+                            calls[line] ← ""
+                            break
+
+def snapshot(name ∈ str, scope ∈ dict[str, object]) → dict[str, int]:
+    inputs ∈ dict[str, int] ← {}
+    keys ∈ list[str] ← rhs_names.parameters(rhs_names.meaning(name))
+    for key in keys:
+        if key in scope and type(scope[key]) == int:
+            value ∈ int ← scope.get(key)
+            inputs[key] ← value
+    return inputs
+
+def entry_inputs(name ∈ str, frame ∈ object) → dict[str, int]:
+    # A closure can have unrelated free variables in f_locals. Only the
+    # actual parameters are eligible to explain a function result.
+    code ∈ object ← frame.f_code
+    arity ∈ int ← int(code.co_argcount) + int(code.co_kwonlyargcount)
+    names ∈ list[str] ← list(code.co_varnames)
+    scope ∈ dict[str, object] ← frame.f_locals
+    parameters ∈ dict[str, object] ← {}
+    for key in names[:arity]:
+        parameters[key] ← scope.get(key)
+    keys ∈ list[str] ← rhs_names.parameters(rhs_names.meaning(name))
+    if len(keys) == 1 and arity == 1 and not (int(code.co_flags) & 12):
+        parameters[keys[0]] ← parameters[names[0]]
+    return snapshot(name, parameters)
+
+def capture_direct_call(frame ∈ object) → None:
+    caller ∈ object ← frame.f_back
+    identity ∈ int ← id(caller)
+    if not pending.__contains__(identity):
+        return
+    line ∈ int ← pending[identity]
+    callee ∈ str ← calls.get(line, "")
+    if callee == "":
+        return
+    # Other calls on this line may be evaluating arguments. Resolve only a
+    # bare function name, without re-running expressions or reading attributes.
+    function ∈ object ← caller.f_locals.get(callee, caller.f_globals.get(callee))
+    if type(function) == FunctionType and int(id(function.__code__)) == int(id(frame.f_code)):
+        before[identity] ← entry_inputs(assignments[line], frame)
+
+def emit(kind ∈ str, name ∈ str, line ∈ int, inputs ∈ dict[str, int], actual ∈ object) → None:
+    result ∈ dict[str, str] ← rhs_names.unknown(name, "expected an integer result")
+    if type(actual) == int:
+        result ← rhs_names.assess(name, inputs, actual)
+    status ∈ str ← result["status"]
+    counters[status] ← counters[status] + 1
+    location ∈ str ← options["path"] + ":" + str(line)
+    key ∈ str ← location + " " + kind + " " + name + " " + status
+    if options["mode"] != "all" and (status == "agreement-tested" or key in reported):
+        return
+    reported[key] ← True
+    print("𝕽 " + key, file=sys.stderr)
+    print("𝕋 " + result["meaning"], file=sys.stderr)
+    if status == "agreement-tested":
+        print("𝕆 " + result["inputs"] + " returned " + result["actual"], file=sys.stderr)
+    else:
+        print("𝕎 " + result["warning"], file=sys.stderr)
+
+def finish_assignment(identity ∈ int, scope ∈ dict[str, object], event ∈ str) → None:
+    if identity in pending:
+        line ∈ int ← pending.pop(identity)
+        inputs ∈ dict[str, int] ← before.pop(identity)
+        name ∈ str ← assignments[line]
+        # An exception can leave a previous binding visible.
+        if event != "exception" and name in scope:
+            emit("assignment", name, line, inputs, scope[name])
+        else:
+            counters["execution-failure"] ← counters["execution-failure"] + 1
+
+def start_assignment(identity ∈ int, scope ∈ dict[str, object], line ∈ int) → None:
+    if line in assignments:
+        name ∈ str ← assignments[line]
+        # An input must not become its own reference value.
+        if name == "element_count" or str(rhs_names.meaning(name)) == "":
+            counters["unrecognized"] ← counters["unrecognized"] + 1
+        else:
+            pending[identity] ← line
+            if line in calls:
+                before[identity] ← {}
+            else:
+                before[identity] ← snapshot(name, scope)
+
+def trace(frame ∈ object, event ∈ str, value ∈ object) → object:
+    filename ∈ str ← frame.f_code.co_filename
+    if filename != options["path"]:
+        return None
+    identity ∈ int ← id(frame)
+    function ∈ str ← frame.f_code.co_name
+    # A lambda shares its enclosing assignment's line without being its owner.
+    if function != "<module>" and function.startswith("<"):
+        return None
+    if event == "call":
+        capture_direct_call(frame)
+        if str(rhs_names.meaning(function)) != "":
+            arguments[identity] ← entry_inputs(function, frame)
+        elif function != "<module>":
+            counters["unrecognized"] ← counters["unrecognized"] + 1
+        return trace
+    finish_assignment(identity, frame.f_locals, event)
+    if event == "line":
+        start_assignment(identity, frame.f_locals, frame.f_lineno)
+    elif event == "return" and identity in arguments:
+        inputs ∈ dict[str, int] ← arguments.pop(identity)
+        # A normal None return is unsupported. An unwound call did not complete.
+        instructions ∈ bytes ← frame.f_code.co_code
+        position ∈ int ← frame.f_lasti
+        opcodes ∈ list[str] ← dis.opname
+        opcode ∈ str ← opcodes[instructions[position]]
+        if type(value) != type(None) or opcode.startswith("RETURN_"):
+            emit("return", function, frame.f_lineno, inputs, value)
+        else:
+            counters["execution-failure"] ← counters["execution-failure"] + 1
+    return trace
+
+def main(argv ∈ list[str]) → None:
+    if len(argv) < 1:
+        raise ValueError("Expected [--all] PROGRAM.pi [arguments]")
+    options["mode"] ← "warnings"
+    if argv[0] == "--all":
+        options["mode"] ← "all"
+        argv ← argv[1:]
+    if not argv or str(Path(argv[0]).suffix) != ".pi":
+        raise ValueError("RHS observes a trusted .pi program")
+    path ∈ str ← argv[0]
+    options["path"] ← path
+    source ∈ str ← Path(path).read_bytes().decode("utf-8")
+    plan(source, path)
+    previous ∈ object ← sys.gettrace()
+    if type(previous) != type(None):
+        raise RuntimeError("RHS requires a free trace hook")
+    print("𝕊 " + str(hashlib.sha256(source.encode()).hexdigest()) + " " + path, file=sys.stderr)
+    sys.settrace(trace)
+    try:
+        _run_source(source, path, argv)
+        active ∈ object ← sys.gettrace()
+        if int(id(active)) != int(id(trace)):
+            raise RuntimeError("RHS trace was interrupted")
+    finally:
+        sys.settrace(None)
+    print("RHS observations", counters, file=sys.stderr)
+
+environment ∈ dict[str, object] ← globals()
+if str(environment.get("__name__")) == "__main__":
+    args ∈ list[str] ← list(sys.argv)
+    main(args[1:])

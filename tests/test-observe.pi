@@ -1,0 +1,246 @@
+"""Exercise the observer as a separate process with a different working directory."""
+import sys
+import subprocess
+import tempfile
+from pathlib import Path
+from builtins import AssertionError, list
+
+argv ∈ list[str] ← list(sys.argv)
+root ∈ str ← argv[1]
+ithon ∈ str ← argv[2]
+
+def require(condition ∈ bool, message ∈ str) → None:
+    if not condition:
+        raise AssertionError(message)
+
+def run(folder ∈ str, arguments ∈ list[str], code ∈ int, output ∈ str) → str:
+    command ∈ list[str] ← [ithon, root + "/observe.pi"]
+    command.extend(arguments)
+    process ∈ object ← subprocess.run(command, cwd=folder, capture_output=True, text=True, timeout=20)
+    diagnostics ∈ str ← process.stderr
+    require(int(process.returncode) == code, "wrong exit for " + str(arguments) + "\n" + diagnostics)
+    require(str(process.stdout) == output, "unexpected stdout for " + str(arguments) + "\n" + str(process.stdout))
+    return diagnostics
+
+def events(diagnostics ∈ str, path ∈ str, expected ∈ list[str]) → None:
+    rows ∈ list[str] ← diagnostics.splitlines()
+    actual ∈ list[str] ← []
+    prefix ∈ str ← "𝕽 " + path + ":"
+    for row in rows:
+        if row.startswith("𝕽 "):
+            require(row.startswith(prefix), "misattributed source " + row)
+            actual.append(row[len(prefix):])
+    require(actual == expected, "expected " + str(expected) + "\n" + diagnostics)
+
+def buffer_example(folder ∈ str) → None:
+    path ∈ str ← root + "/examples/buffer.pi"
+    stdout ∈ str ← "7 7\n7 7\n"
+    warnings ∈ str ← run(folder, [path], 0, stdout)
+    events(warnings, path, ["3 return cbBuffer contradiction", "6 assignment cbPayload contradiction"])
+    rows ∈ list[str] ← warnings.splitlines()
+    require(int(warnings.count("𝕎 ")) == 2, "missing byte-count warnings")
+    for row in rows:
+        if row.startswith("𝕎 "):
+            require("28" in row and "observed 7" in row and "bytes_per_element=4" in row, "incomplete witness " + row)
+    details ∈ str ← run(folder, ["--all", path], 0, stdout)
+    events(details, path, [
+        "3 return cbBuffer agreement-tested", "6 assignment cbPayload agreement-tested",
+        "7 assignment cePayload agreement-tested", "3 return cbBuffer contradiction",
+        "6 assignment cbPayload contradiction", "7 assignment cePayload agreement-tested"
+    ])
+
+def arguments_and_effects(folder ∈ str) → None:
+    path ∈ str ← folder + "/side effects.pi"
+    Path(path).write_text("""import sys
+from pathlib import Path
+def square(value ∈ int) → int:
+    with Path("effects").open("a") as log:
+        log.write("called")
+    if value < 0:
+        return -1
+    return value × value
+args ∈ list[str] ← sys.argv
+print(args[0], args[1], args[2], square(3))
+print("user diagnostic", file=sys.stderr)
+""")
+    details ∈ str ← run(folder, ["--all", path, "two words", "--all"], 0, path + " two words --all 9\n")
+    events(details, path, ["8 return square agreement-tested"])
+    require(str(Path(folder + "/effects").read_text()) == "called", "observation repeated the action")
+    require("user diagnostic" in details, "lost program stderr")
+
+def recursive_calls(folder ∈ str) → None:
+    path ∈ str ← folder + "/recursive.pi"
+    Path(path).write_text("""\
+def square(value ∈ int) → int:
+    if value == 0:
+        return 0
+    smaller ∈ int ← square(value - 1)
+    return smaller + value + value - 1
+print(square(2))
+""")
+    details ∈ str ← run(folder, ["--all", path], 0, "4\n")
+    events(details, path, [
+        "3 return square agreement-tested",
+        "5 return square agreement-tested",
+        "5 return square agreement-tested"
+    ])
+
+def nested_expression(folder ∈ str) → None:
+    # The lambda shares line 5 with the outer assignment. Its parameter
+    # named square is not a second observation of that assignment.
+    path ∈ str ← folder + "/nested.pi"
+    Path(path).write_text("""from typing import Callable
+def evaluate(action ∈ Callable[[int, int], int], value ∈ int) → int:
+    return action(0, value)
+value ∈ int ← 3
+square ∈ int ← evaluate(λ square, value: value × value, value)
+print(square)
+""")
+    details ∈ str ← run(folder, ["--all", path], 0, "9\n")
+    events(details, path, ["5 assignment square agreement-tested"])
+
+def direct_calls(folder ∈ str) → None:
+    path ∈ str ← folder + "/direct.pi"
+    Path(path).write_text("""\
+def measure(bytes_per_element ∈ int, element_count ∈ int) → int:
+    print("called", bytes_per_element, element_count)
+    result ∈ int ← bytes_per_element × element_count
+    element_count ← 0
+    return result
+def length(element_count ∈ int, bytes_per_element ∈ int) → int:
+    return element_count
+cbFirst ∈ int ← measure(2, 3)
+element_count ∈ int ← 7
+bytes_per_element ∈ int ← 4
+cbSecond ∈ int ← measure(2, 3)
+cbThird ∈ int ← length(28, 4)
+cbNested ∈ int ← measure(4, measure(2, 3))
+print(cbFirst, cbSecond, cbThird, cbNested)
+""")
+    output ∈ str ← "called 2 3\ncalled 2 3\ncalled 2 3\ncalled 4 6\n6 6 28 24\n"
+    details ∈ str ← run(folder, ["--all", path], 0, output)
+    events(details, path, [
+        "8 assignment cbFirst agreement-tested", "11 assignment cbSecond agreement-tested",
+        "12 assignment cbThird contradiction", "13 assignment cbNested agreement-tested"
+    ])
+    require("112" in details and "element_count=28" in details, "used unrelated caller locals")
+
+def unary_calls(folder ∈ str) → None:
+    path ∈ str ← folder + "/unary.pi"
+    Path(path).write_text("""\
+def square(x ∈ int) → int:
+    return x + x
+def power(n ∈ int) → int:
+    return n × n × n
+value ∈ int ← 2
+cube ∈ int ← power(3)
+print(square(3), cube)
+""")
+    details ∈ str ← run(folder, ["--all", path], 0, "6 27\n")
+    events(details, path, ["6 assignment cube agreement-tested", "2 return square contradiction"])
+
+def unavailable_inputs(folder ∈ str) → None:
+    path ∈ str ← folder + "/unsupported.pi"
+    Path(path).write_text("""\
+def product(a ∈ int, b ∈ int) → int:
+    return a × b
+def measure(element_count ∈ int, bytes_per_element ∈ int) → int:
+    return element_count × bytes_per_element
+element_count ∈ int ← 2
+bytes_per_element ∈ int ← 3
+cbMissing ∈ int ← product(2, 3)
+cbComposite ∈ int ← measure(2, 3) + 1
+cbBuiltin ∈ int ← int(measure(2, 3))
+print(cbMissing, cbComposite, cbBuiltin)
+""")
+    details ∈ str ← run(folder, ["--all", path], 0, "6 7 6\n")
+    events(details, path, [
+        "7 assignment cbMissing unknown", "8 assignment cbComposite unknown",
+        "9 assignment cbBuiltin unknown"
+    ])
+
+def incomplete_claims(folder ∈ str) → None:
+    path ∈ str ← folder + "/incomplete.pi"
+    Path(path).write_text("""\
+element_count ∈ int ← 7
+cbMessage ∈ int ← 7
+linear_index ∈ int ← 5
+columns ∈ int ← 0
+rwCell ∈ int ← 5
+value ∈ str ← "3"
+square ∈ int ← 9
+input_value ∈ int ← 1
+wFlag ∈ bool ← True
+print(cbMessage, rwCell, square, wFlag)
+""")
+    details ∈ str ← run(folder, ["--all", path], 0, "7 5 9 True\n")
+    events(details, path, [
+        "2 assignment cbMessage unknown", "5 assignment rwCell unknown",
+        "7 assignment square unknown", "9 assignment wFlag unknown"
+    ])
+
+def errors(folder ∈ str) → None:
+    path ∈ str ← folder + "/errors.pi"
+    Path(path).write_text("""import sys
+print("quitting")
+sys.exit(17)
+""")
+    run(folder, [path], 17, "quitting\n")
+    Path(path).write_text("""from pathlib import Path
+Path("forbidden").write_text("too early")
+value ∈ int ← "wrong"
+""")
+    diagnostic ∈ str ← run(folder, [path], 1, "")
+    require("StaticTypeError" in diagnostic, "failed for a reason other than the type error")
+    require(not Path(folder + "/forbidden").exists(), "effect before whole-module checking")
+
+def failed_assignment(folder ∈ str) → None:
+    path ∈ str ← folder + "/failed.pi"
+    Path(path).write_text("""from builtins import ValueError
+value ∈ int ← 2
+square ∈ int ← 4
+value ← 3
+try:
+    square ← int("bad")
+except ValueError:
+    print(square)
+""")
+    details ∈ str ← run(folder, ["--all", path], 0, "4\n")
+    events(details, path, ["3 assignment square agreement-tested"])
+    require("'execution-failure': 1" in details, "missing failed assignment\n" + details)
+
+def return_events(folder ∈ str) → None:
+    path ∈ str ← folder + "/returns.pi"
+    Path(path).write_text("""from builtins import ValueError
+def square(value ∈ int) → int:
+    if value < 0:
+        raise ValueError("negative")
+    result ∈ int ← value × value
+    value ← value + 1
+    return result
+def sign(value ∈ int) → None:
+    return None
+try:
+    square(-1)
+except ValueError:
+    print(square(3))
+sign(2)
+""")
+    details ∈ str ← run(folder, ["--all", path], 0, "9\n")
+    events(details, path, ["7 return square agreement-tested", "9 return sign unknown"])
+    require("'execution-failure': 1" in details, "wrong failed return count\n" + details)
+
+with tempfile.TemporaryDirectory() as temporary:
+    folder ∈ str ← str(temporary)
+    buffer_example(folder)
+    arguments_and_effects(folder)
+    recursive_calls(folder)
+    direct_calls(folder)
+    unary_calls(folder)
+    unavailable_inputs(folder)
+    incomplete_claims(folder)
+    errors(folder)
+    failed_assignment(folder)
+    nested_expression(folder)
+    return_events(folder)
+print("PASS observer examples, arguments, effects, recursion, call attribution, missing facts and errors")

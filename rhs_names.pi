@@ -1,0 +1,107 @@
+"""Conditional name checks. Only input facts and a single observed value cross this boundary."""
+from builtins import KeyError, ValueError, type
+import re
+
+# Literal conventions from tests/hungarian_grounding/primitives.tsv.
+PREFIXES ∈ dict[str, str] ← {
+    "cb": "byte-count", "ByteCount": "byte-count",
+    "ce": "element-count", "ElementCount": "element-count",
+    "i": "index", "Index": "index",
+    "rw": "row", "RowNumber": "row",
+    "col": "column", "ColumnNumber": "column",
+    "w": "WORD", "Unsigned16BitValue": "WORD",
+    "dw": "DWORD", "Unsigned32BitValue": "DWORD"
+}
+EXACT ∈ dict[str, str] ← {
+    "byte_count": "byte-count", "element_count": "element-count",
+    "row_number": "row", "column_number": "column",
+    "sign": "sign", "absolute_value": "absolute-value",
+    "square": "square", "cube": "cube"
+}
+
+def meaning(name ∈ str) → str:
+    if name in EXACT:
+        return EXACT[name]
+    for prefix in PREFIXES:
+        if name.startswith(prefix):
+            stem ∈ str ← name[len(prefix):]
+            if re.fullmatch(r"[A-Z][A-Za-z0-9]*", stem):
+                return PREFIXES[prefix]
+    return ""
+
+def parameters(facet ∈ str) → list[str]:
+    if facet == "byte-count" or facet == "element-count":
+        return ["element_count", "bytes_per_element"]
+    if facet == "index" or facet == "row" or facet == "column":
+        return ["linear_index", "columns"]
+    if facet == "WORD" or facet == "DWORD":
+        return ["input_value"]
+    if facet in ["sign", "absolute-value", "square", "cube"]:
+        return ["value"]
+    return []
+
+def predicted(facet ∈ str, inputs ∈ dict[str, int]) → int:
+    if facet == "byte-count" or facet == "element-count":
+        count ∈ int ← inputs["element_count"]
+        width ∈ int ← inputs["bytes_per_element"]
+        if count < 0 or width <= 0:
+            raise ValueError("expected a nonnegative element count and positive byte width")
+        if facet == "element-count":
+            return count
+        return count × width
+    if facet == "index" or facet == "row" or facet == "column":
+        index ∈ int ← inputs["linear_index"]
+        columns ∈ int ← inputs["columns"]
+        if index < 0 or columns <= 0:
+            raise ValueError("expected a nonnegative index and positive column count")
+        if facet == "index":
+            return index
+        if facet == "row":
+            return index // columns
+        return index % columns
+    if facet == "WORD":
+        return inputs["input_value"] & 65535
+    if facet == "DWORD":
+        return inputs["input_value"] & 4294967295
+    value ∈ int ← inputs["value"]
+    if facet == "sign":
+        return int(value > 0) - int(value < 0)
+    if facet == "absolute-value":
+        if value < 0:
+            return -value
+        return value
+    if facet == "square":
+        return value × value
+    if facet == "cube":
+        return value × value × value
+    raise ValueError("unrecognized meaning")
+
+def unknown(name ∈ str, reason ∈ str) → dict[str, str]:
+    return {"name": name, "status": "unknown", "warning": reason, "expected": "", "actual": "", "inputs": "", "meaning": meaning(name)}
+
+def assess(name ∈ str, inputs ∈ dict[str, int], actual ∈ int) → dict[str, str]:
+    facet ∈ str ← meaning(name)
+    if facet == "":
+        return unknown(name, "no declared meaning")
+    if type(actual) != int:
+        return unknown(name, "expected an integer result")
+    evidence ∈ list[str] ← []
+    try:
+        for key in parameters(facet):
+            if type(inputs[key]) != int:
+                return unknown(name, "expected an integer for " + key)
+            evidence.append(key + "=" + str(inputs[key]))
+        expected ∈ int ← predicted(facet, inputs)
+        recorded ∈ str ← str(actual)
+        required ∈ str ← str(expected)
+    except KeyError:
+        return unknown(name, "missing input " + key)
+    except ValueError:
+        return unknown(name, "input out of domain or too large to display")
+    witness ∈ str ← ", ".join(evidence)
+    status ∈ str ← "agreement-tested"
+    warning ∈ str ← ""
+    if expected != actual:
+        status ← "contradiction"
+        warning ← name + " implies " + facet + " " + required + " for " + witness + ", observed " + recorded
+    return {"name": name, "meaning": facet, "status": status, "expected": required, "actual": recorded, "inputs": witness, "warning": warning}

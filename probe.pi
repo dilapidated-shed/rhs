@@ -1,0 +1,80 @@
+"""Find integer counterexamples in trusted, side-effect-free Ithon modules."""
+import sys
+import inspect
+from builtins import ValueError, Exception, list, dict, type, getattr, vars, id
+from probe_functions import load, signature, call, report
+from probe_inputs import samples
+from probe_peers import check_peers
+import rhs_names
+
+def search(name ∈ str, function ∈ object, inputs ∈ list[str], facet ∈ str, reference ∈ object, reverse ∈ bool) → None:
+    observed ∈ int ← 0
+    failures ∈ int ← 0
+    witness ∈ str ← ""
+    failure ∈ str ← ""
+    sides ∈ list[object] ← [function]
+    if facet == "paired":
+        sides.append(reference)
+    trials ∈ list[list[int]] ← samples(len(inputs), facet == "paired", sides)
+    for values in trials:
+        facts ∈ dict[str, int] ← {}
+        for index in range(len(inputs)):
+            facts[inputs[index]] ← values[index]
+        try:
+            if facet == "paired":
+                expected ∈ int ← call(reference, values)
+            else:
+                expected ∈ int ← rhs_names.predicted(facet, facts)
+            ordered ∈ list[int] ← values
+            if reverse:
+                ordered ← [values[1], values[0]]
+            actual ∈ int ← call(function, ordered)
+            if expected != actual and witness == "":
+                witness ← str(facts) + " expected " + str(expected) + ", observed " + str(actual)
+            observed ← observed + 1
+        except Exception as error:
+            failures ← failures + 1
+            if failure == "":
+                failure ← str(facts) + " " + str(type(error).__name__)
+    report(name, facet, observed, failures, witness, failure)
+
+def named(module ∈ object) → None:
+    functions ∈ dict[str, object] ← dict(vars(module))
+    matched ∈ int ← 0
+    for name in functions:
+        function ∈ object ← functions[name]
+        facet ∈ str ← rhs_names.meaning(name)
+        if facet == "" or not inspect.isfunction(function):
+            continue
+        inputs ∈ list[str] ← signature(function, module)
+        keys ∈ list[str] ← rhs_names.parameters(facet)
+        reverse ∈ bool ← len(inputs) == 2 and len(keys) == 2 and inputs == [keys[1], keys[0]]
+        if len(inputs) != len(keys) or (len(keys) == 2 and inputs != keys and not reverse):
+            print("𝕽", name, "unknown signature", file=sys.stderr)
+            continue
+        search(name, function, keys, facet, None, reverse)
+        matched ← matched + 1
+    if matched == 0:
+        print("𝕽 unknown — no supported named integer functions", file=sys.stderr)
+
+def compare(module ∈ object, lhs ∈ str, rhs ∈ str) → None:
+    left ∈ object ← getattr(module, lhs)
+    right ∈ object ← getattr(module, rhs)
+    parameters ∈ list[str] ← signature(left, module)
+    if not parameters or len(parameters) != len(signature(right, module)) or int(id(left)) == int(id(right)):
+        raise ValueError("Expected distinct one- or two-integer functions of equal arity")
+    search(lhs + " vs " + rhs, right, parameters, "paired", left, False)
+
+def main(args ∈ list[str]) → None:
+    if len(args) == 4 and args[1] == "--peers":
+        check_peers(args[2], args[3])
+        return
+    if len(args) != 2 and len(args) != 4:
+        raise ValueError("Expected MODULE.pi [REFERENCE_NAME IMPLEMENTATION_NAME] or --peers EXAMPLES.pi CANDIDATES.pi")
+    module ∈ object ← load(args[1], "_rhs_subject")
+    if len(args) == 2:
+        named(module)
+    else:
+        compare(module, args[2], args[3])
+
+main(sys.argv)

@@ -1,0 +1,123 @@
+"""Infer prefixes from training edges and judge new stems in separate modules."""
+import sys
+import subprocess
+import tempfile
+from pathlib import Path
+from builtins import AssertionError, list
+import fixtures
+
+argv ∈ list[str] ← list(sys.argv)
+root ∈ str ← argv[1]
+runner ∈ str ← argv[2]
+
+def require(condition ∈ bool, message ∈ str) → None:
+    if not condition:
+        raise AssertionError(message)
+
+def definition(name ∈ str, behavior ∈ str, alternate ∈ bool) → str:
+    # Give the two examples different expressions for the same computation.
+    primary ∈ dict[str, str] ← {
+        "byte-count": "x \u00d7 y", "element-count": "x",
+        "row": "x // y", "column": "x % y", "index": "x",
+        "WORD": "x % 65536", "DWORD": "x % 4294967296"
+    }
+    other ∈ dict[str, str] ← {
+        "byte-count": "y \u00d7 x",
+        "row": "(x - x % y) // y", "column": "x - y \u00d7 (x // y)", "index": "x + y - y",
+        "WORD": "x & 65535", "DWORD": "x & 4294967295"
+    }
+    expression ∈ str ← other[behavior] if alternate else primary[behavior]
+    formal ∈ str ← "x \u2208 int"
+    if behavior != "WORD" and behavior != "DWORD":
+        formal ← formal + ", y \u2208 int"
+    return "def " + name + "(" + formal + ") \u2192 int:\n    return " + expression + "\n"
+
+def exemplars(edges ∈ list[dict[str, str]], form ∈ str) → str:
+    # Training cases include ce, but training edges deliberately withhold it.
+    source ∈ str ← ""
+    counts ∈ dict[str, int] ← {}
+    for edge in edges:
+        if edge["partition"] == "train" and edge["form"] == form:
+            facet ∈ str ← edge["facet"]
+            require(facet != "element-count", "withheld operation in training edges")
+            source ← source + definition(edge["on"], facet, facet in counts)
+            counts[facet] ← int(counts.get(facet, 0)) + 1
+    require(len(counts) == 6, "training facet count")
+    for facet in counts:
+        require(counts[facet] == 2, "training example count for " + facet)
+    return source
+
+def heldout(cases ∈ list[dict[str, object]], form ∈ str, opaque ∈ dict[str, str]) → dict[str, list[dict[str, object]]]:
+    grouped ∈ dict[str, list[dict[str, object]]] ← {}
+    spelling ∈ str ← "abbreviated" if form == "nonsense" else form
+    for case in cases:
+        if case["partition"] == "heldout" and case["form"] == spelling:
+            name ∈ str ← str(case["name"])
+            if form == "nonsense":
+                name ← opaque[str(case["claim"])] + str(case["stem"])
+            if not grouped.__contains__(name):
+                grouped[name] ← []
+            grouped[name].append(case)
+    require(len(grouped) == 28, "held-out name count")
+    return grouped
+
+def findings(folder ∈ str, source ∈ str) → dict[str, str]:
+    path ∈ str ← folder + "/candidates.pi"
+    Path(path).write_text(source)
+    command ∈ list[str] ← [runner, root + "/probe.pi", "--peers", folder + "/examples.pi", path]
+    process ∈ object ← subprocess.run(command, cwd=folder, capture_output=True, text=True, timeout=20)
+    output ∈ str ← process.stderr
+    require(int(process.returncode) == 0 and str(process.stdout) == "", output)
+    result ∈ dict[str, str] ← {}
+    lines ∈ list[str] ← output.splitlines()
+    for line in lines:
+        if line.startswith("𝕽 "):
+            fields ∈ list[str] ← line.split()
+            name ∈ str ← fields[1]
+            require(not result.__contains__(name), "duplicate finding " + name)
+            if fields[2] != "unknown":
+                require(len(fields) == 7 and fields[3] == "completed" and int(fields[4]) > 0 and fields[5:] == ["failed", "0"], line)
+            result[name] ← fields[2]
+    return result
+
+def challenge(folder ∈ str, grouped ∈ dict[str, list[dict[str, object]]], index ∈ int, counts ∈ dict[str, int]) → None:
+    # Each name appears at most once per module. The comparator receives only
+    # executable functions. Its verdicts are frozen before any grading.
+    source ∈ str ← ""
+    selected ∈ dict[str, dict[str, object]] ← {}
+    for name in grouped:
+        if index < len(grouped[name]):
+            row ∈ dict[str, object] ← grouped[name][index]
+            source ← source + definition(name, str(row["behavior"]), False)
+            selected[name] ← row
+    results ∈ dict[str, str] ← findings(folder, source)
+    require(len(results) == len(selected), "missing or extra peer findings")
+    for name in selected:
+        case ∈ dict[str, object] ← selected[name]
+        expected ∈ str ← "agreement-tested" if case["agrees"] == True else "contradiction"
+        if case["claim"] == "element-count":
+            expected ← "unknown"
+        actual ∈ str ← results[name]
+        require(actual == expected, name + " expected " + expected + ", observed " + actual)
+        counts[actual] ← counts[actual] + 1
+
+def evaluate(folder ∈ str) → None:
+    corpus ∈ dict[str, object] ← fixtures.corpus(root)
+    cases ∈ list[dict[str, object]] ← list(corpus["cases"])
+    edges ∈ list[dict[str, str]] ← list(corpus["edges"])
+    kinds ∈ list[dict[str, str]] ← list(corpus["primitives"])
+    opaque ∈ dict[str, str] ← {}
+    for kind in kinds:
+        opaque[kind["facet"]] ← kind["nonsense"]
+    print("spelling agreements contradictions withheld_unknown")
+    for form in ["abbreviated", "full-word", "nonsense"]:
+        Path(folder + "/examples.pi").write_text(exemplars(edges, form))
+        grouped ∈ dict[str, list[dict[str, object]]] ← heldout(cases, form, opaque)
+        counts ∈ dict[str, int] ← {"agreement-tested": 0, "contradiction": 0, "unknown": 0}
+        for index in range(3):
+            challenge(folder, grouped, index, counts)
+        require(counts["agreement-tested"] == 24 and counts["contradiction"] == 36 and counts["unknown"] == 8, form + " changed denominators")
+        print(form, counts["agreement-tested"], counts["contradiction"], counts["unknown"])
+
+with tempfile.TemporaryDirectory() as temporary:
+    evaluate(str(temporary))
