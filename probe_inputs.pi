@@ -42,20 +42,29 @@ def thresholds(function ∈ object) → list[int]:
                     break
     return result
 
-def neighbors(rows ∈ list[list[int]], cutoff ∈ int, arity ∈ int, signed ∈ bool) → None:
-    for value in [cutoff - 1, cutoff, cutoff + 1]:
-        if arity == 1:
-            if not rows.__contains__([value]):
-                rows.append([value])
-            continue
-        if signed and int(abs(value)) > 65536:
-            continue
-        if signed or value >= 0:
-            if not rows.__contains__([value, 3]):
-                rows.append([value, 3])
-        if (signed or value > 0) and int(abs(value)) <= 4096:
-            if not rows.__contains__([7, value]):
-                rows.append([7, value])
+def neighborhood(function ∈ object) → list[int]:
+    values ∈ list[int] ← []
+    for cutoff in thresholds(function):
+        for value in [cutoff - 1, cutoff, cutoff + 1]:
+            if not values.__contains__(value):
+                values.append(value)
+    return values
+
+def cross_boundaries(rows ∈ list[list[int]], values ∈ list[int], signed ∈ bool) → None:
+    # A branch can depend on both arguments at once. Cross each function's
+    # own neighborhoods, then take the union for all sides of the comparison.
+    left ∈ list[int] ← [7]
+    right ∈ list[int] ← [1, 3]
+    for value in values:
+        magnitude ∈ int ← int(abs(value))
+        if (signed and magnitude <= 65536) or (not signed and value >= 0):
+            left.append(value)
+        if (signed or value > 0) and magnitude <= 4096:
+            right.append(value)
+    for first in left:
+        for second in right:
+            if not rows.__contains__([first, second]):
+                rows.append([first, second])
 
 def size(values ∈ list[int]) → int:
     total ∈ int ← 0
@@ -72,8 +81,13 @@ def samples(arity ∈ int, signed ∈ bool, functions ∈ list[object]) → list
     else:
         rows ← counts()
     for function in functions:
-        for cutoff in thresholds(function):
-            neighbors(rows, cutoff, arity, signed)
+        values ∈ list[int] ← neighborhood(function)
+        if arity == 1:
+            for value in values:
+                if not rows.__contains__([value]):
+                    rows.append([value])
+        else:
+            cross_boundaries(rows, values, signed)
     # Prefer the witness with smallest sum of absolute inputs among the probes.
     rows.sort(key=size)
     return rows

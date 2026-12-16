@@ -52,7 +52,7 @@ def cbTile(a ∈ int, b ∈ int) → int:
     return a + b
 """)
     Path(candidates).write_text(str(Path(candidates).read_text()).replace("+", "-"))
-    check(examples, candidates, ["cbSample unknown examples disagree", "[131, 3]"], True)
+    check(examples, candidates, ["cbSample unknown examples disagree", "[131, 1]"], True)
     Path(examples).write_text(first + second + """
 def cbSheet(a ∈ int, b ∈ int) → int:
     return (a + b) // a
@@ -67,10 +67,52 @@ def cbSample(a ∈ int, b ∈ int) → int:
 """)
     check(examples, candidates, ["cbSample execution-failure", "ZeroDivisionError"], True)
 
+def joint_conditions(directory ∈ str) → None:
+    # These names have no entry in the rule table. Two examples compute how
+    # many packages of capacity y are needed for x items, rounding upward.
+    examples ∈ str ← directory + "/boxes.pi"
+    candidates ∈ str ← directory + "/more_boxes.pi"
+    Path(examples).write_text("""
+def azCrate(x ∈ int, y ∈ int) → int:
+    return (x + y - 1) // y
+
+def azBundle(x ∈ int, y ∈ int) → int:
+    return x // y + int(x % y != 0)
+""")
+    Path(candidates).write_text("""
+def azCarton(x ∈ int, y ∈ int) → int:
+    return -((-x) // y)
+
+def azEnvelope(x ∈ int, y ∈ int) → int:
+    return x // y
+
+def azTube(x ∈ int, y ∈ int) → int:
+    if x == 137 and y == 5:
+        return 27
+    return (x + y - 1) // y
+
+def azPouch(x ∈ int, y ∈ int) → int:
+    if x == 137 and y == 5:
+        return 28
+    return (x + y - 1) // y
+
+def azSleeve(x ∈ int, y ∈ int) → int:
+    if x > 292 and x < 294 and y > 16 and y < 18:
+        return 17
+    return (x + y - 1) // y
+""")
+    check(examples, candidates, [
+        "azCarton agreement-tested", "azEnvelope [1, 2] expected 1, observed 0",
+        "azTube [137, 5] expected 28, observed 27", "azPouch agreement-tested",
+        "azSleeve [293, 17] expected 18, observed 17"
+    ], True)
+
 check(root + "/examples/peers/training.pi", root + "/examples/peers/candidates.pi", [
     "qxPixel contradiction", "qxPixel [1, 2] expected 2, observed 1", "qxWave agreement-tested",
     "qxRaster [32, 8] expected 256, observed 0", "qzSample unknown insufficient"
 ], True)
 with tempfile.TemporaryDirectory() as folder:
     change_examples(str(folder))
+    joint_conditions(str(folder))
+print("PASS joint cutoffs and equivalent packaging computations")
 print("PASS changed conventions, excluded aliases and same-name examples, peer disagreement and incomplete calls")

@@ -79,7 +79,7 @@ def divide_again(a ∈ int, b ∈ int) → int:
     check(folder, subject, [], [
         "square contradiction", "cbPacket contradiction", "cbPacket {'element_count': 1, 'bytes_per_element': 2} expected 2, observed 1",
         "byte_count contradiction", "expected 256, observed 0", "rwSheet contradiction",
-        "rwSheet {'linear_index': 277, 'columns': 3} expected 92, observed 0"
+        "rwSheet {'linear_index': 277, 'columns': 1} expected 277, observed 0"
     ], True)
     check(folder, subject, ["ordered", "exception_at_cutoff"], ["contradiction", "1093, observed 0"], True)
     check(folder, subject, ["exception_at_cutoff", "ordered"], ["contradiction", "expected 0, observed 1093"], True)

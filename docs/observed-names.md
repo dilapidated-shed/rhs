@@ -119,8 +119,17 @@ matched by position.
 pairs in explicit pair mode, or 135 nonnegative count and positive width
 pairs for declared names and peers. The last set crosses products of 32,
 256, 65,536 and 4,294,967,296 at six widths. The search also tests neighbors
-of up to 12 compiled integer constants per function, with bounded argument
-sizes. Every implementation receives the same trial set. The first
+of up to 12 compiled integer constants per function. For two arguments,
+it crosses the neighborhoods within each function, then shares the union
+of the resulting pairs across all implementations. This catches a packing
+error that occurs only for 137 items in boxes of 5. The two examples both
+require 28 boxes and the candidate reports 27. Testing either argument in
+isolation missed the error.
+
+The extra binary probes cap the magnitude of the second argument at 4,096
+and the first at 65,536 for signed pairs or 4,294,967,297 for nonnegative
+counts. Thresholds computed indirectly or in helpers can still be missed.
+Every implementation receives the same trial set. The first
 discrepancy minimizes the sum of absolute inputs among those tested.
 A failed call counts separately, including division by zero. Neither mode
 checks side effects or proves a universal identity.
