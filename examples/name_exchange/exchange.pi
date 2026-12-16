@@ -1,0 +1,117 @@
+"""A bounded conversation about one binding. All replies are advisory."""
+from typing import NamedTuple, Callable, Sequence
+from builtins import tuple, list, ValueError, isinstance, type
+import math
+
+
+class Fact(NamedTuple):
+    site ∈ str ← ""
+    kind ∈ str ← ""
+    value ∈ str ← ""
+
+
+class Subject(NamedTuple):
+    identifier ∈ str ← ""
+    kind ∈ str ← ""
+    facts ∈ Sequence[Fact] ← tuple()
+
+
+class Advice(NamedTuple):
+    kind ∈ str ← ""
+    part ∈ str ← ""
+    value ∈ str ← ""
+    reason ∈ str ← ""
+    sites ∈ Sequence[str] ← tuple()
+    replies ∈ Sequence[int] ← tuple()
+    features ∈ Sequence[tuple[str, int | float]] ← tuple()
+
+
+class Message(NamedTuple):
+    number ∈ int ← 0
+    speaker ∈ str ← ""
+    task ∈ str ← ""
+    advice ∈ Advice ← Advice()
+
+
+def absent(task ∈ str, subject ∈ Subject, history ∈ Sequence[Message]) → list[Advice]:
+    raise ValueError("no model registered")
+
+
+class Turn(NamedTuple):
+    speaker ∈ str ← ""
+    task ∈ str ← ""
+    respond ∈ Callable[[str, Subject, Sequence[Message]], list[Advice]] ← absent
+
+
+def check_subject(subject ∈ Subject) → list[str]:
+    sites ∈ list[str] ← []
+    if type(subject.identifier) != str or not subject.identifier.isidentifier():
+        raise ValueError("expected an identifier")
+    if type(subject.kind) != str or not subject.kind or type(subject.facts) != tuple:
+        raise ValueError("expected one named subject and immutable facts")
+    facts ∈ Sequence[Fact] ← subject.facts
+    for fact in facts:
+        if not isinstance(fact, Fact) or type(fact.site) != str or not fact.site or fact.site in sites:
+            raise ValueError("missing or repeated fact site")
+        if type(fact.kind) != str or type(fact.value) != str or not fact.kind or not fact.value:
+            raise ValueError("empty context fact")
+        sites.append(fact.site)
+    return sites
+
+
+OUTPUTS ∈ dict[str, list[str]] ← {
+    "expand": ["reading"], "propose": ["proposal"],
+    "compare": ["comparison"], "review": ["suggest", "keep"]
+}
+
+
+def check_advice(note ∈ Advice, sites ∈ list[str], prior ∈ int, task ∈ str, name ∈ str) → None:
+    if not isinstance(note, Advice) or type(note.kind) != str:
+        raise ValueError("expected advisory response")
+    if not (note.kind in OUTPUTS[task]) and not (note.kind in ["abstain", "question"]):
+        raise ValueError("unexpected response for " + task)
+    if type(note.reason) != str or type(note.part) != str or type(note.value) != str:
+        raise ValueError("expected text fields")
+    if str(note.kind) in ["proposal", "suggest", "keep"]:
+        if str(note.part) != name or not note.value.isidentifier():
+            raise ValueError("expected a candidate for the current identifier")
+    if not note.reason.strip() or not note.part or not note.value:
+        raise ValueError("missing subject, value or reason")
+    if type(note.sites) != tuple or type(note.replies) != tuple or type(note.features) != tuple:
+        raise ValueError("expected immutable references and features")
+    if not note.sites and not note.replies and str(note.kind) != "abstain":
+        raise ValueError("missing evidence")
+    cited ∈ Sequence[str] ← note.sites
+    for site in cited:
+        if type(site) != str or not (site in sites):
+            raise ValueError("unknown fact site")
+    references ∈ Sequence[int] ← note.replies
+    for number in references:
+        if type(number) != int or number < 1 or number > prior:
+            raise ValueError("expected an earlier message")
+    features ∈ Sequence[tuple[str, int | float]] ← note.features
+    names ∈ list[str] ← []
+    for feature in features:
+        if type(feature) != tuple or len(feature) != 2 or type(feature[0]) != str:
+            raise ValueError("expected a named coordinate")
+        if not feature[0] or feature[0] in names:
+            raise ValueError("missing or repeated coordinate")
+        names.append(feature[0])
+        if type(feature[1]) != int and not (type(feature[1]) == float and math.isfinite(feature[1])):
+            raise ValueError("expected a finite numeric coordinate")
+
+
+def exchange(subject ∈ Subject, turns ∈ list[Turn]) → Sequence[Message]:
+    sites ∈ list[str] ← check_subject(subject)
+    history ∈ list[Message] ← []
+    for turn in turns:
+        if type(turn.speaker) != str or not turn.speaker or not (turn.task in OUTPUTS):
+            raise ValueError("unnamed turn")
+        prior ∈ int ← len(history)
+        answers ∈ list[Advice] ← turn.respond(turn.task, subject, tuple(history))
+        if not answers:
+            raise ValueError("abstain explicitly")
+        for note in answers:
+            check_advice(note, sites, prior, turn.task, subject.identifier)
+            history.append(Message(len(history) + 1, turn.speaker, turn.task, note))
+    return tuple(history)

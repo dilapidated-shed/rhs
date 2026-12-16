@@ -1,0 +1,146 @@
+"""Vary one source of context at a time. Exercise replacement callbacks."""
+import unittest
+from unittest import TestCase
+from typing import Sequence
+from pathlib import Path
+from builtins import list, ValueError, AssertionError
+from advisers import discuss, cart_mock
+from context import parameter
+from context_vectors import vector
+from exchange import Fact, Subject, Advice, Message, Turn, exchange
+
+title ∈ str ← "Cheddar Getter"
+project ∈ Fact ← Fact("project", "title", title)
+local ∈ Fact ← Fact("caller", "scope", "local")
+source ∈ str ← Path(__file__).with_name("transfer.pi").read_text()
+example ∈ Subject ← parameter(source, "transfer.pi", "cgBuf", title, "local")
+action ∈ Subject ← Subject("cgReadInvoice", "function", (project, local))
+
+
+def decision(subject ∈ Subject) → str:
+    messages ∈ list[Message] ← list(discuss(subject))
+    last ∈ Advice ← messages[-1].advice
+    return str(last.kind) + " " + str(last.value)
+
+
+def wrong(task ∈ str, subject ∈ Subject, history ∈ Sequence[Message]) → list[Advice]:
+    return [Advice("proposal", subject.identifier, "receivePassword", "Test unsupported content", (), (1,)),
+            Advice("proposal", subject.identifier, "sendBuffer", "Test direction", (), (1,))]
+
+
+class Cases(TestCase):
+    def test_trace(self ∈ Cases) → None:
+        trace ∈ list[Message] ← list(discuss(example))
+        self.assertEqual(len(trace), 5)
+        self.assertEqual(trace[0].advice.value, "cheddar getter")
+        self.assertEqual(trace[0].advice.features, (("title-initials", 1),))
+        self.assertEqual(trace[1].advice.value, "buffer")
+        self.assertEqual(trace[1].advice.features, (("peer-prefix", 1), ("receive", 1)))
+        self.assertEqual(trace[1].advice.sites, ("transfer.pi#sendBuffer", "transfer.pi:2:4"))
+        self.assertEqual(trace[2].advice.replies, (1, 2))
+        self.assertEqual(trace[3].advice.replies, (3,))
+        self.assertEqual(trace[4].advice.replies, (3, 4))
+        self.assertEqual(decision(example), "suggest receiveBuffer")
+
+    def test_scope(self ∈ Cases) → None:
+        self.assertEqual(decision(action), "suggest readInvoice")
+        self.assertEqual(decision(Subject("cgReadInvoice", "function", (project,))), "question scope")
+        public ∈ Fact ← Fact("api.h", "scope", "flat-export")
+        self.assertEqual(decision(Subject("cgReadInvoice", "function", (project, public))), "keep cgReadInvoice")
+        taken ∈ Fact ← Fact("import", "occupied", "readInvoice")
+        self.assertEqual(decision(Subject("cgReadInvoice", "function", (project, local, taken))), "keep cgReadInvoice")
+        self.assertEqual(decision(Subject("cgClass", "function", (project, local))), "abstain unknown")
+
+    def test_provider_contrast(self ∈ Cases) → None:
+        provider ∈ Fact ← Fact("dependency", "provider", "Dairy Direct")
+        other ∈ Fact ← Fact("imports:8", "peer", "ddReadInvoice")
+        contrast ∈ Subject ← Subject("cgReadInvoice", "function", (project, local, provider, other))
+        trace ∈ list[Message] ← list(discuss(contrast))
+        self.assertEqual(trace[-1].advice.sites, ("caller", "dependency", "imports:8"))
+        self.assertEqual(decision(contrast), "keep cgReadInvoice")
+        different ∈ Fact ← Fact("imports:8", "peer", "ddWriteInvoice")
+        self.assertEqual(decision(Subject("cgReadInvoice", "function", (project, local, provider, different))), "suggest readInvoice")
+
+    def test_project_evidence(self ∈ Cases) → None:
+        unrelated ∈ Fact ← Fact("project", "title", "Invoice Reader")
+        self.assertEqual(decision(Subject("cgReadInvoice", "function", (unrelated, local))), "abstain unknown")
+        self.assertEqual(decision(Subject("cg", "variable", (project, local))), "abstain unknown")
+        other ∈ Subject ← Subject("irLoadFile", "function", (unrelated, local))
+        self.assertEqual(decision(other), "suggest loadFile")
+
+    def test_vector_alone(self ∈ Cases) → None:
+        context ∈ Fact ← Fact("stream.pi:4", "vocabulary", "packetBuffer")
+        subject ∈ Subject ← Subject("buf", "variable", (context,))
+        trace ∈ list[Message] ← list(exchange(subject, [Turn("vector", "expand", vector)]))
+        self.assertEqual(len(trace), 1)
+        self.assertEqual(trace[0].advice.value, "buffer")
+        self.assertEqual(trace[0].advice.features, (("vocabulary-prefix", 1),))
+        self.assertEqual(decision(subject), "abstain unknown")
+        self.assertEqual(decision(Subject("buf", "variable", ())), "abstain unknown")
+
+    def test_rivals(self ∈ Cases) → None:
+        peer ∈ Fact ← Fact("graph.pi:8", "peer", "callGraph")
+        subject ∈ Subject ← Subject("cgReadInvoice", "function", (project, local, peer))
+        trace ∈ list[Message] ← list(discuss(subject))
+        self.assertEqual(trace[1].advice.value, "call graph")
+        self.assertEqual(trace[2].advice.kind, "question")
+        self.assertEqual(decision(subject), "abstain unknown")
+        rival ∈ Fact ← Fact("cities.pi:1", "vocabulary", "Buffalo")
+        receive ∈ Fact ← Fact("file.pi:1", "argument0", "readinto")
+        self.assertEqual(decision(Subject("buf", "variable", (local, receive))), "suggest receiveBuffer")
+        self.assertEqual(decision(Subject("buf", "variable", (local, receive, rival))), "abstain unknown")
+
+    def test_same_name_changed_use(self ∈ Cases) → None:
+        send ∈ str ← source.replace("recv_into", "sendall")
+        self.assertEqual(decision(parameter(send, "send.pi", "cgBuf", title, "local")), "keep cgBuf")
+        clear ∈ str ← send.replace("sendBuffer", "other")
+        self.assertEqual(decision(parameter(clear, "send.pi", "cgBuf", title, "local")), "suggest sendBuffer")
+        both ∈ str ← source + "    sock.sendall(cgBuf)\n"
+        self.assertEqual(decision(parameter(both, "both.pi", "cgBuf", title, "local")), "abstain unknown")
+        wrong_operand ∈ str ← source.replace("recv_into(cgBuf)", "recv_into(sendBuffer)")
+        self.assertEqual(decision(parameter(wrong_operand, "other.pi", "cgBuf", title, "local")), "abstain unknown")
+        self.assertRaisesRegex(ValueError, "expected a parameter", parameter, source, "x.pi", "absent", title, "local")
+
+    def test_replace_proposer(self ∈ Cases) → None:
+        turns ∈ list[Turn] ← [Turn("vector", "expand", vector), Turn("alternative", "propose", wrong),
+                              Turn("vector", "compare", vector), Turn("tree", "review", cart_mock)]
+        clear ∈ str ← source.replace("sendBuffer", "other")
+        receiver ∈ Subject ← parameter(clear, "sample.pi", "cgBuf", title, "local")
+        for subject in [receiver, action]:
+            trace ∈ list[Message] ← list(exchange(subject, turns))
+            self.assertEqual(trace[-4].advice.value, "review")
+            self.assertEqual(trace[-3].advice.value, "review")
+            self.assertEqual(trace[-2].advice.kind, "abstain")
+            self.assertEqual(trace[-1].advice.kind, "abstain")
+
+    def test_coordinates(self ∈ Cases) → None:
+        from exchange import check_advice
+        note ∈ Advice ← Advice("reading", "cg", "call graph", "Example similarity", ("peer",), (), (("cosine", 0.5),))
+        check_advice(note, ["peer"], 0, "expand", "cg")
+        repeated ∈ Advice ← note._replace(features=(("cosine", 1), ("cosine", 0)))
+        self.assertRaisesRegex(ValueError, "repeated coordinate", check_advice, repeated, ["peer"], 0, "expand", "cg")
+        invalid ∈ Advice ← note._replace(features=(("cosine", float("nan")),))
+        self.assertRaisesRegex(ValueError, "finite numeric", check_advice, invalid, ["peer"], 0, "expand", "cg")
+
+    def test_invalid_messages(self ∈ Cases) → None:
+        from exchange import check_advice
+        cases ∈ list[Advice] ← [
+            Advice("agreement-tested", "cgBuf", "x", "Forged finding", ("project",)),
+            Advice("suggest", "cgBuf", "x", "Bypass review", ("project",)),
+            Advice("proposal", "other", "x", "Wrong subject", ("project",)),
+            Advice("proposal", "cgBuf", "x", "Invented site", ("missing",)),
+            Advice("proposal", "cgBuf", "x", "Circular", (), (3,)),
+            Advice("proposal", "cgBuf", "x", "Uncited")
+        ]
+        reasons ∈ list[str] ← ["unexpected response", "unexpected response", "current identifier",
+                               "unknown fact site", "earlier message", "missing evidence"]
+        for index in range(len(cases)):
+            self.assertRaisesRegex(ValueError, reasons[index], check_advice, cases[index], ["project"], 2, "propose", "cgBuf")
+        duplicate ∈ Subject ← Subject("cg", "variable", (project, project))
+        self.assertRaisesRegex(ValueError, "repeated fact site", discuss, duplicate)
+
+
+suite ∈ object ← unittest.defaultTestLoader.loadTestsFromTestCase(Cases)
+result ∈ object ← unittest.TextTestRunner(verbosity=2).run(suite)
+if not result.wasSuccessful() or int(result.testsRun) != 10:
+    raise AssertionError("incomplete name exchange checks")

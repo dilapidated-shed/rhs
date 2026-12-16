@@ -1,0 +1,36 @@
+"""Run with checked Ithon. No model downloads or network requests."""
+from typing import Sequence
+from pathlib import Path
+from exchange import Subject, Fact, Message, Advice
+from context import parameter
+from advisers import discuss
+
+
+def show(subject ∈ Subject) → None:
+    print("\n" + str(subject.kind) + " " + str(subject.identifier))
+    facts ∈ Sequence[Fact] ← subject.facts
+    for fact in facts:
+        print(" ", fact.site, fact.kind, fact.value)
+    messages ∈ Sequence[Message] ← discuss(subject)
+    for message in messages:
+        note ∈ Advice ← message.advice
+        print(message.number, message.speaker, note.kind, note.part, "→", note.value)
+        print(" ", note.reason)
+        if note.features:
+            print("  coordinates", note.features)
+        if note.sites:
+            print("  sources", note.sites)
+        if note.replies:
+            print("  replies to", note.replies)
+
+
+title ∈ str ← "Cheddar Getter"
+source ∈ str ← Path(__file__).with_name("transfer.pi").read_text()
+show(parameter(source, "transfer.pi", "cgBuf", title, "local"))
+show(parameter(source.replace("recv_into", "sendall"), "variant.pi", "cgBuf", title, "local"))
+project ∈ Fact ← Fact("project", "title", title)
+show(Subject("cgReadInvoice", "function", (project, Fact("module", "scope", "local"))))
+show(Subject("cgReadInvoice", "function", (project, Fact("module", "scope", "local"),
+    Fact("dependency", "provider", "Dairy Direct"), Fact("imports:8", "peer", "ddReadInvoice"))))
+show(Subject("cgReadInvoice", "function", (project, Fact("api.h", "scope", "flat-export"))))
+show(Subject("cg", "variable", (project, Fact("graph.pi:8", "peer", "callGraph"))))

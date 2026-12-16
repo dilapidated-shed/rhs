@@ -1,0 +1,2 @@
+def fill(sock ∈ object, cgBuf ∈ object, sendBuffer ∈ object) → None:
+    sock.recv_into(cgBuf)

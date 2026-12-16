@@ -1,0 +1,113 @@
+"""Replaceable examples. Neither a trained tree nor language model inference."""
+from typing import Sequence
+from builtins import tuple, list, dict, ValueError
+from exchange import Advice, Fact, Message, Subject, Turn, exchange
+from context_vectors import vector, words, initials
+
+
+def language_mock(task ∈ str, subject ∈ Subject, history ∈ Sequence[Message]) → list[Advice]:
+    if task != "propose":
+        raise ValueError("unknown language task")
+    name ∈ str ← subject.identifier
+    parts ∈ list[str] ← words(name)
+    if not parts or not name.isascii() or not name.startswith(parts[0]):
+        return [Advice("abstain", name, "unknown", "Expected a lower camel case name")]
+    project ∈ str ← ""
+    meanings ∈ dict[str, str] ← {}
+    roles ∈ list[str] ← []
+    links ∈ list[int] ← []
+    for message in history:
+        note ∈ Advice ← message.advice
+        if str(note.kind) != "reading":
+            continue
+        token ∈ str ← note.part
+        axes ∈ dict[str, int] ← dict(note.features)
+        links.append(message.number)
+        if token in meanings and meanings[token] != str(note.value):
+            return [Advice("question", token, "ambiguous", "Which expansion fits this binding?", (), tuple(links))]
+        meanings[token] ← note.value
+        if "title-initials" in axes and token == parts[0]:
+            project ← token
+        if str(note.value) == "buffer" and token == parts[-1]:
+            for role in ["receive", "send"]:
+                if role in axes:
+                    roles.append(role)
+    stem ∈ str ← name[len(project):]
+    if project and stem:
+        stem ← str(stem[0].lower()) + stem[1:]
+    if len(roles) == 1 and stem == parts[-1] and str(subject.kind) in ["parameter", "variable"]:
+        return [Advice("proposal", name, roles[0] + "Buffer", "Name the direction of the transfer", (), tuple(links))]
+    if project and stem and str(subject.kind) == "function" and stem.isidentifier():
+        return [Advice("proposal", name, stem, "What would the project initials distinguish here?", (), tuple(links))]
+    return [Advice("abstain", name, "unknown", "No unique role or action to name", (), tuple(links))]
+
+
+def counterpart(facts ∈ Sequence[Fact], candidate ∈ str, original ∈ str) → list[str]:
+    """A named provider and a visible parallel action give the initials a job."""
+    suffix ∈ str ← str(candidate[0].upper()) + candidate[1:]
+    for provider in facts:
+        if str(provider.kind) != "provider":
+            continue
+        prefix ∈ str ← initials(words(provider.value))
+        parallel ∈ str ← prefix + suffix
+        if len(prefix) > 1 and parallel != original:
+            for peer in facts:
+                if str(peer.kind) == "peer" and str(peer.value) == parallel:
+                    return [provider.site, peer.site]
+    return []
+
+
+def review(subject ∈ Subject, proposal ∈ Message, history ∈ Sequence[Message]) → Advice:
+    original ∈ str ← subject.identifier
+    candidate ∈ str ← proposal.advice.value
+    facts ∈ Sequence[Fact] ← subject.facts
+    scopes ∈ list[str] ← []
+    sites ∈ list[str] ← []
+    links ∈ list[int] ← [proposal.number]
+    for fact in facts:
+        if str(fact.kind) in ["peer", "occupied"] and str(fact.value) == candidate:
+            return Advice("keep", original, original, candidate + " is already taken", (fact.site,), tuple(links))
+        if str(fact.kind) == "scope":
+            scopes.append(fact.value)
+            sites.append(fact.site)
+    if scopes == ["flat-export"]:
+        return Advice("keep", original, original, "Callers share a flat namespace across libraries", tuple(sites), tuple(links))
+    if scopes != ["local"]:
+        return Advice("question", original, "scope", "Which other names can callers see?", tuple(sites), tuple(links))
+    results ∈ list[str] ← []
+    for message in history:
+        note ∈ Advice ← message.advice
+        if str(note.kind) == "comparison" and proposal.number in note.replies and str(note.part) == candidate:
+            links.append(message.number)
+            results.append(note.value)
+    if results == ["role-matches"]:
+        return Advice("suggest", original, candidate, "The name distinguishes the direction at this use", tuple(sites), tuple(links))
+    if results == ["stem-preserved"] and str(subject.kind) == "function":
+        contrast ∈ list[str] ← counterpart(facts, candidate, original)
+        if contrast:
+            sites.extend(contrast)
+            return Advice("keep", original, original, "The initials distinguish providers of the same action", tuple(sites), tuple(links))
+        return Advice("suggest", original, candidate, "The local action remains legible without repeating the project", tuple(sites), tuple(links))
+    return Advice("abstain", original, "unknown", "Missing or conflicting support for the proposed role", tuple(sites), tuple(links))
+
+
+def cart_mock(task ∈ str, subject ∈ Subject, history ∈ Sequence[Message]) → list[Advice]:
+    if task != "review":
+        raise ValueError("unknown tree task")
+    answers ∈ list[Advice] ← []
+    for message in history:
+        if str(message.advice.kind) == "proposal":
+            answers.append(review(subject, message, history))
+    if not answers:
+        return [Advice("abstain", subject.identifier, "unknown", "No candidate to review")]
+    return answers
+
+
+def discuss(subject ∈ Subject) → Sequence[Message]:
+    turns ∈ list[Turn] ← [
+        Turn("vector", "expand", vector),
+        Turn("llm-mock", "propose", language_mock),
+        Turn("vector", "compare", vector),
+        Turn("cart-mock", "review", cart_mock)
+    ]
+    return exchange(subject, turns)

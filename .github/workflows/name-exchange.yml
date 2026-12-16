@@ -1,0 +1,40 @@
+name: RHS naming advice
+on:
+  pull_request:
+    paths:
+      - examples/name_exchange/**
+      - .github/workflows/name-exchange.yml
+  push:
+    branches: [mean-what-you-say, rhs/name-exchange]
+    paths:
+      - examples/name_exchange/**
+      - .github/workflows/name-exchange.yml
+permissions:
+  contents: read
+jobs:
+  exchange:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      ITHON_CHECK_RECEIPT: ${{ github.workspace }}/name-exchange.jsonl
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: dilapidated-shed/ithon
+          ref: d6e83969f82512e920fb17b44326cb54f31d015c
+          path: _ithon
+          persist-credentials: false
+      - name: Check contextual advice and substitute a competing proposer
+        run: _ithon/ithon examples/name_exchange/checks.pi
+      - name: Show the messages exchanged in each example
+        run: _ithon/ithon examples/name_exchange/demo.pi
+      - name: Preserve checked source identities
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: naming-advice-${{ github.event.pull_request.head.sha || github.sha }}
+          path: name-exchange.jsonl
+          if-no-files-found: error

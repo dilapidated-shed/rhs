@@ -1,0 +1,37 @@
+"""Small, inspectable source of context. Does not execute the program."""
+import ast
+from builtins import list, tuple, isinstance, ValueError
+from ithon_frontend import check_source
+from exchange import Fact, Subject
+
+
+def parameter(source ∈ str, path ∈ str, name ∈ str, title ∈ str, scope ∈ str) → Subject:
+    """One Ithon function. Inspect its parameters and direct method calls."""
+    tree ∈ object ← check_source(source, path)
+    body ∈ list[object] ← tree.body
+    if len(body) != 1 or not isinstance(body[0], ast.FunctionDef):
+        raise ValueError("expected a single function")
+    function ∈ object ← body[0]
+    arguments ∈ list[object] ← function.args.args
+    names ∈ list[str] ← []
+    facts ∈ list[Fact] ← [Fact("caller", "scope", scope)]
+    if title:
+        facts.append(Fact("project", "title", title))
+    for argument in arguments:
+        other ∈ str ← argument.arg
+        names.append(other)
+        if other != name:
+            facts.append(Fact(path + "#" + other, "peer", other))
+    if not (name in names):
+        raise ValueError("expected a parameter of the selected function")
+    statements ∈ list[object] ← function.body
+    for statement in statements:
+        if not isinstance(statement, ast.Expr) or not isinstance(statement.value, ast.Call):
+            raise ValueError("example supports only direct call statements")
+        call ∈ object ← statement.value
+        operands ∈ list[object] ← call.args
+        if isinstance(call.func, ast.Attribute) and operands and isinstance(operands[0], ast.Name):
+            if str(operands[0].id) == name:
+                site ∈ str ← path + ":" + str(call.lineno) + ":" + str(call.col_offset)
+                facts.append(Fact(site, "argument0", call.func.attr))
+    return Subject(name, "parameter", tuple(facts))
