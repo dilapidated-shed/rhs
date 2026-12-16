@@ -12,7 +12,7 @@ runs:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       with:
         repository: isomorphisms/catfood
-        ref: 90471095201bcabeb7ef920fa0101f4e667d1454
+        ref: a8e3becbf9af1855a53f84d19902ac1df672d6c3
         path: _catfood
         persist-credentials: false
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262

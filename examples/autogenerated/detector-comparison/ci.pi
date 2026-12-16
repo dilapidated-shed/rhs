@@ -50,7 +50,7 @@ def main() → None:
     if root != "/home/runner/work/rhs/rhs":
         raise ValueError("Comparison requires the observed GitHub RHS workspace")
     work ∈ str ← root + "/.detector-work"
-    pins ∈ dict[str, str] ← {"ithon": "d6e83969f82512e920fb17b44326cb54f31d015c", "catfood": "90471095201bcabeb7ef920fa0101f4e667d1454", "ai-ci": "a9aa38707c15f2909a40f226621dadf04010d7d9", "kitchen": "3280a9f370d91298f959ffe0d367773ad74c799b", "flexible-pipes": "71fddb2d1ac36bcde35f678ea52030bedd3fb51f"}
+    pins ∈ dict[str, str] ← {"ithon": "d6e83969f82512e920fb17b44326cb54f31d015c", "catfood": "a8e3becbf9af1855a53f84d19902ac1df672d6c3", "ai-ci": "a9aa38707c15f2909a40f226621dadf04010d7d9", "kitchen": "3280a9f370d91298f959ffe0d367773ad74c799b", "flexible-pipes": "71fddb2d1ac36bcde35f678ea52030bedd3fb51f"}
     for owner in pins:
         result ∈ object ← subprocess.run(["git", "rev-parse", "HEAD"], cwd=work + "/" + owner, capture_output=True, text=True, check=True)
         observed ∈ str ← result.stdout.strip()
@@ -83,7 +83,7 @@ def main() → None:
             archive.extract(name, work + "/baseline")
     baseline ∈ str ← work + "/baseline/work/evidence"
     ithon ∈ str ← work + "/ithon/ithon"
-    run([ithon, work + "/catfood/profiles/rhs-evaluation/provision.pi", "grease", work], root, work + "/intake/acquire-grease")
+    run([ithon, work + "/catfood/profiles/rhs-evaluation/provision.pi", "grease-source", work], root, work + "/intake/acquire-grease")
     run([ithon, work + "/catfood/profiles/rhs-evaluation/provision.pi", "model-runtime", work], root, work + "/intake/acquire-model")
     environment ∈ dict[str, str] ← os.environ
     environment["ITHON_PYTHON"] ← work + "/model-runtime/bin/python"
