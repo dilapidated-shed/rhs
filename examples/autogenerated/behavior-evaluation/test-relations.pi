@@ -30,13 +30,73 @@ def twins(relation ∈ str, good ∈ dict[str, str], key ∈ str, bad_value ∈ 
     bad ∈ dict[str, str] ← good.copy()
     bad[key] ← bad_value
     require(relation, bad, "contradiction")
-    incomplete ∈ dict[str, str] ← {}
-    require(relation, incomplete, "unknown")
+    for missing in good:
+        # Idempotence only compares the two post-call states.
+        if relation == "repeat/idempotent" and missing == "state.before":
+            continue
+        for complete in [good, bad]:
+            incomplete ∈ dict[str, str] ← {}
+            for field in complete:
+                if field != missing:
+                    incomplete[field] ← complete[field]
+            require(relation, incomplete, "unknown")
+
+def original_relations() → None:
+    swap ∈ dict[str, str] ← {"distinct.before.left": "13", "distinct.before.right": "71", "distinct.after.left": "71", "distinct.after.right": "13", "alias.before": "71", "alias.after": "71"}
+    twins("exchange/preserve-alias", swap, "distinct.after.left", "13")
+    swap["alias.after"] ← "0"
+    twins("exchange/zero-alias", swap, "distinct.after.left", "13")
+    widths ∈ dict[str, str] ← {"input.maximum": "255", "width.first": "3", "width.second": "3"}
+    twins("width/equivalent", widths, "width.second", "6")
+    widths["width.second"] ← "6"
+    twins("width/context-dependent", widths, "width.second", "3")
+    widths["input.maximum"] ← "256"
+    require("width/equivalent", widths, "unknown")
+    require("width/context-dependent", widths, "unknown")
+    pixel ∈ dict[str, str] ← {"first.input": "7", "second.input": "255", "first.output": "0", "second.output": "0"}
+    twins("redaction/independent", pixel, "second.output", "000")
+    pixel["second.output"] ← "000"
+    twins("redaction/digit-width", pixel, "first.output", "00")
+    pixel["first.output"] ← "255"
+    pixel["second.output"] ← "255"
+    require("redaction/independent", pixel, "contradiction")
+    pixel["first.input"] ← "3"
+    require("redaction/independent", pixel, "unknown")
+    pixel["first.output"] ← ""
+    require("redaction/digit-width", pixel, "unknown")
+    difference ∈ dict[str, str] ← {"input.contents": "2", "input.location": "4", "output": "1"}
+    twins("difference/boolean", difference, "output", "0")
+    difference["output"] ← "0"
+    twins("difference/masks", difference, "output", "1")
+    record ∈ dict[str, str] ← {"before.id": "7", "before.distance": "0", "source.id": "7", "source.distance": "6", "after.id": "7", "after.distance": "6"}
+    twins("copy/state", record, "after.id", "8")
+    record["after.distance"] ← "0"
+    twins("copy/equal-id-skip", record, "after.id", "8")
+    record["source.id"] ← "1"
+    require("copy/equal-id-skip", record, "unknown")
+    audit ∈ dict[str, str] ← {"input.year": "2000", "audit.before": "10", "audit.after": "11", "output": "1"}
+    twins("audit/once", audit, "audit.after", "13")
+    audit["audit.after"] ← "13"
+    twins("audit/per-divisor", audit, "audit.after", "11")
+    score ∈ dict[str, str] ← {"input.score": "nan", "input.unordered": "1", "output": "0"}
+    twins("score/finite", score, "output", "1")
+    score["output"] ← "1"
+    twins("score/lower-bound-only", score, "output", "0")
+    score["input.unordered"] ← "0"
+    require("score/lower-bound-only", score, "unknown")
+    count ∈ dict[str, str] ← {"input.count": "-1", "output": "0"}
+    twins("count/nonnegative", count, "output", "1")
+    count["output"] ← "1"
+    twins("count/accept-all", count, "output", "0")
+    count["output"] ← "true"
+    require("count/accept-all", count, "unknown")
 
 def selftest() → None:
+    original_relations()
     twins("counts/bytes-elements", {"element_count": "3", "element_width_bytes": "4", "reported_bytes": "12"}, "reported_bytes", "3")
     require("counts/bytes-elements", {"element_count": "0", "element_width_bytes": "8", "reported_bytes": "0"}, "agreement-tested")
     require("counts/bytes-elements", {"element_count": "1", "element_width_bytes": "0", "reported_bytes": "0"}, "unknown")
+    require("counts/bytes-elements", {"element_count": "1_0", "element_width_bytes": "4", "reported_bytes": "40"}, "unknown")
     require("counts/bytes-elements", {"element_count": "-1", "element_width_bytes": "4", "reported_bytes": "4"}, "unknown")
     calls ∈ dict[str, str] ← {"required_order": "load,write", "observed_order": "load,write", "call_count": "2", "effects_per_call": "1", "effects.before": "10", "effects.after": "12"}
     twins("calls/count-order-effects", calls, "observed_order", "write,load")
@@ -47,6 +107,9 @@ def selftest() → None:
     twins("dimensions/scalar-vector", dimensions, "vector.dimension", "2")
     dimensions["vector.dimension"] ← "3"
     twins("dimensions/row-vectors", dimensions, "vector.dimension", "6")
+    dimensions["array.rank"] ← "1"
+    require("dimensions/row-vectors", dimensions, "unknown")
+    dimensions["array.rank"] ← "2"
     dimensions["scalar_field"] ← "unknown"
     require("dimensions/row-vectors", dimensions, "unknown")
     require("dimensions/scalar-vector", {"scalar_field": "real", "array.shape": "0,3", "array.rank": "2", "vector.dimension": "0", "coordinates.count": "0"}, "agreement-tested")
@@ -71,12 +134,17 @@ def selftest() → None:
     require("repeat/pure", repeated, "unknown")
     serialized ∈ dict[str, str] ← {"call_count": "2", "encoding": "decimal-utf8-hex", "state.before": "4", "increment": "2", "state.after.1": "6", "state.after.2": "8", "serialized.1": "36", "serialized.2": "38"}
     twins("serialization/state-canonical-int", serialized, "serialized.1", "37")
+    serialized["serialized.2"] ← "xy"
+    require("serialization/state-canonical-int", serialized, "unknown")
+    serialized["serialized.2"] ← "38"
     serialized["encoding"] ← "arbitrary-json"
     require("serialization/state-canonical-int", serialized, "unknown")
 
     # The sign belongs to the explicitly oriented equation, not its zero set.
     affine ∈ dict[str, str] ← {"point": "2,-3", "normal": "1,2", "offset": "5", "side": "1"}
     twins("hyperplane/affine-side", affine, "side", "-1")
+    affine["side"] ← "2"
+    require("hyperplane/affine-side", affine, "unknown")
     affine["offset"] ← "4"
     affine["side"] ← "0"
     require("hyperplane/affine-side", affine, "agreement-tested")

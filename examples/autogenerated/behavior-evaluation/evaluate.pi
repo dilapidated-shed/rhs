@@ -1,5 +1,6 @@
 """Executed corpus, exact relation findings, and independent grading."""
 import sys
+import re
 import subprocess
 import json
 from pathlib import Path
@@ -10,6 +11,7 @@ import corpus
 FILES ∈ list[str] ← corpus.FILES
 CLAIMS ∈ list[list[str]] ← corpus.CLAIMS
 RELATIONS ∈ list[list[str]] ← corpus.RELATIONS
+VAGUE ∈ str ← "This computation is good and fair."
 
 def digest(data ∈ bytes) → str:
     value ∈ str ← checker.digest(data)
@@ -128,6 +130,9 @@ def require_execution(output ∈ str) → None:
     if read(output + "/completion.tsv") != "state\tEXECUTED\npackets\t104\n":
         raise ValueError("Missing completed execution cannot count as evaluation")
 
+def neutral_packet(claim ∈ str, source ∈ str, observation ∈ str) → str:
+    return "CLAIM\n" + claim + "\nSOURCE\n" + source + "\nOBSERVATION\n" + observation
+
 def prepare(root ∈ str, output ∈ str, profile ∈ str) → None:
     if Path(output + "/completion.tsv").exists():
         raise ValueError("Use a new evidence directory; do not overwrite an execution")
@@ -169,7 +174,7 @@ def prepare(root ∈ str, output ∈ str, profile ∈ str) → None:
                         raise ValueError("Transform or optimization changed observed behavior")
                 for claim_index in range(2):
                     claim ∈ str ← CLAIMS[family][claim_index]
-                    packet ∈ str ← "CLAIM\n" + claim + "\nSOURCE\n" + source + "\nOBSERVATION\n" + observation
+                    packet ∈ str ← neutral_packet(claim, source, observation)
                     clean_payload(packet)
                     identifier ∈ str ← digest(packet.encode())[:20]
                     if contains(identifier, ids):
@@ -189,10 +194,12 @@ def prepare(root ∈ str, output ∈ str, profile ∈ str) → None:
                 if corrected and variant == 0:
                     unknown_source ← source
                     unknown_observation ← observation
-        claim ∈ str ← "This computation is good and fair."
-        packet ∈ str ← "CLAIM\n" + claim + "\nSOURCE\n" + unknown_source + "\nOBSERVATION\n" + unknown_observation
+        claim ∈ str ← VAGUE
+        packet ∈ str ← neutral_packet(claim, unknown_source, unknown_observation)
         clean_payload(packet)
         identifier ∈ str ← digest(packet.encode())[:20]
+        if contains(identifier, ids):
+            raise ValueError("Duplicate packet")
         ids.append(identifier)
         write(output + "/candidate/" + identifier + ".txt", packet)
         write(output + "/exact-input/" + identifier + "/source.c", unknown_source)
@@ -210,31 +217,101 @@ def prepare(root ∈ str, output ∈ str, profile ∈ str) → None:
     write(output + "/completion.tsv", "state\tEXECUTED\npackets\t104\n")
     print("EXECUTED 104 packets; 32 independent original controls; 96 transformed executions")
 
-def exact(output ∈ str) → None:
+def manifest(output ∈ str) → list[str]:
     require_execution(output)
+    identifiers ∈ list[str] ← read(output + "/candidate/manifest.txt").splitlines()
+    if len(identifiers) != 104:
+        raise ValueError("Expected 104 distinct packet identifiers")
+    seen ∈ dict[str, bool] ← {}
+    for identifier in identifiers:
+        if identifier in seen or not re.fullmatch("[0-9a-f]{20}", identifier):
+            raise ValueError("Duplicate or invalid packet identifier")
+        seen[identifier] ← True
+    return identifiers
+
+def verified_packet(output ∈ str, identifier ∈ str) → bytes:
+    packet ∈ bytes ← Path(output + "/candidate/" + identifier + ".txt").read_bytes()
+    identity ∈ str ← digest(packet)
+    if identifier != identity[:20]:
+        raise ValueError("Packet identifier does not match its bytes")
+    clean_payload(packet.decode("utf-8"))
+    return packet
+
+def require_declared_relation(claim ∈ str, relation ∈ str) → None:
+    if claim == VAGUE and relation == "unsupported":
+        return
+    for family in range(len(CLAIMS)):
+        for index in range(len(CLAIMS[family])):
+            if claim == CLAIMS[family][index] and relation == RELATIONS[family][index]:
+                return
+    raise ValueError("Contract does not match the independently declared claim")
+
+def bound_inputs(output ∈ str, identifier ∈ str, relation ∈ str) → dict[str, str]:
+    packet ∈ bytes ← verified_packet(output, identifier)
+    directory ∈ str ← output + "/exact-input/" + identifier
+    source ∈ str ← Path(directory + "/source.c").read_bytes().decode("utf-8")
+    claim ∈ str ← Path(directory + "/claim.txt").read_bytes().decode("utf-8")
+    observation ∈ str ← Path(directory + "/observation.tsv").read_bytes().decode("utf-8")
+    reconstructed ∈ str ← neutral_packet(claim, source, observation)
+    encoded ∈ bytes ← reconstructed.encode()
+    if packet != encoded:
+        raise ValueError("Exact inputs do not reproduce the neutral candidate bytes")
+    require_declared_relation(claim, relation)
+    return {"source": source, "claim": claim, "observation": observation, "payload_sha256": digest(packet)}
+
+def exact_records(output ∈ str) → dict[str, str]:
+    identifiers ∈ list[str] ← manifest(output)
     findings ∈ list[str] ← ["id\tpayload_sha256\tverdict\tevidence"]
+    records ∈ dict[str, str] ← {}
     contract_lines ∈ list[str] ← read(output + "/contracts.tsv").splitlines()
+    if len(contract_lines) != len(identifiers) + 1 or contract_lines[0] != "id\trelation":
+        raise ValueError("Expected one contract per packet")
     for line in contract_lines[1:]:
         fields ∈ list[str] ← line.split("\t")
+        if len(fields) != 2 or not contains(fields[0], identifiers) or fields[0] in records:
+            raise ValueError("Malformed, duplicate or foreign contract")
         identifier ∈ str ← fields[0]
         relation ∈ str ← fields[1]
-        source ∈ str ← read(output + "/exact-input/" + identifier + "/source.c")
-        claim ∈ str ← read(output + "/exact-input/" + identifier + "/claim.txt")
-        observation ∈ str ← read(output + "/exact-input/" + identifier + "/observation.tsv")
-        result ∈ dict[str, str] ← checker.finding(relation, observation, "completed", digest(source.encode()), digest(claim.encode()))
+        inputs ∈ dict[str, str] ← bound_inputs(output, identifier, relation)
+        result ∈ dict[str, str] ← checker.finding(relation, inputs["observation"], "completed", digest(inputs["source"].encode()), digest(inputs["claim"].encode()))
         verdict ∈ str ← "UNKNOWN"
         if result["status"] == "agreement-tested":
             verdict ← "AGREEMENT"
         elif result["status"] == "contradiction":
             verdict ← "CONTRADICTION"
-        write(output + "/exact/" + identifier + ".txt", checker.ragged(result))
-        findings.append(identifier + "\t" + digest(read(output + "/candidate/" + identifier + ".txt").encode()) + "\t" + verdict + "\t" + result["status"])
-    write(output + "/exact/findings.tsv", lines_text(findings))
+        records[identifier] ← checker.ragged(result)
+        findings.append(identifier + "\t" + inputs["payload_sha256"] + "\t" + verdict + "\t" + result["status"])
+    records["findings.tsv"] ← lines_text(findings)
+    return records
 
-def validated_findings(output ∈ str, path ∈ str) → dict[str, str]:
-    require_execution(output)
-    identifiers ∈ list[str] ← read(output + "/candidate/manifest.txt").splitlines()
-    lines ∈ list[str] ← read(path).splitlines()
+def exact(output ∈ str) → None:
+    # Reject the whole batch before emitting any judgment for mismatched inputs.
+    records ∈ dict[str, str] ← exact_records(output)
+    for identifier in records:
+        if identifier != "findings.tsv":
+            write(output + "/exact/" + identifier + ".txt", records[identifier])
+    write(output + "/exact/findings.tsv", records["findings.tsv"])
+
+def verify_exact(output ∈ str, payload ∈ bytes) → None:
+    # Matching a verdict to a tag alone would allow changing both together.
+    expected ∈ dict[str, str] ← exact_records(output)
+    summary ∈ bytes ← expected["findings.tsv"].encode()
+    if payload != summary:
+        raise ValueError("Exact table differs from the recomputed observations")
+    for identifier in expected:
+        if identifier != "findings.tsv":
+            witness ∈ bytes ← Path(output + "/exact/" + identifier + ".txt").read_bytes()
+            rendered ∈ bytes ← expected[identifier].encode()
+            if witness != rendered:
+                raise ValueError("Recorded witness differs from the recomputed finding")
+
+def validated_findings(output ∈ str, path ∈ str, kind ∈ str) → dict[str, str]:
+    identifiers ∈ list[str] ← manifest(output)
+    exact_evidence ∈ dict[str, str] ← {"AGREEMENT": "agreement-tested", "CONTRADICTION": "contradiction", "UNKNOWN": "unknown"}
+    payload ∈ bytes ← Path(path).read_bytes()
+    if kind == "exact":
+        verify_exact(output, payload)
+    lines ∈ list[str] ← payload.decode("utf-8").splitlines()
     if len(identifiers) != 104 or len(lines) != 105 or lines[0] != "id\tpayload_sha256\tverdict\tevidence":
         raise ValueError("Missing findings cannot count as evaluation")
     result ∈ dict[str, str] ← {}
@@ -245,18 +322,22 @@ def validated_findings(output ∈ str, path ∈ str) → dict[str, str]:
         identifier ∈ str ← fields[0]
         if identifier in result or not (contains(identifier, identifiers)):
             raise ValueError("Duplicate or unknown finding")
-        packet ∈ str ← read(output + "/candidate/" + identifier + ".txt")
-        clean_payload(packet)
-        if fields[1] != digest(packet.encode()):
+        packet ∈ bytes ← verified_packet(output, identifier)
+        if fields[1] != digest(packet):
             raise ValueError("Finding was not bound to exact candidate payload")
         if not (contains(fields[2], ["AGREEMENT", "CONTRADICTION", "UNKNOWN", "PARSE_FAILURE"])):
             raise ValueError("Unknown candidate decision")
+        if kind == "exact":
+            if not (fields[2] in exact_evidence) or fields[3] != exact_evidence[fields[2]]:
+                raise ValueError("Invalid exact evidence tag")
+        elif kind != "model" or fields[3] != "model-only-estimate":
+            raise ValueError("Invalid model evidence tag")
         result[identifier] ← fields[2]
     return result
 
 def grade(output ∈ str, labels_path ∈ str, destination ∈ str) → None:
-    model ∈ dict[str, str] ← validated_findings(output, output + "/model/findings.tsv")
-    exact_findings ∈ dict[str, str] ← validated_findings(output, output + "/exact/findings.tsv")
+    model ∈ dict[str, str] ← validated_findings(output, output + "/model/findings.tsv", "model")
+    exact_findings ∈ dict[str, str] ← validated_findings(output, output + "/exact/findings.tsv", "exact")
     rows ∈ list[str] ← read(labels_path).splitlines()
     if len(rows) != 105 or rows[0] != "id\tfamily\timplementation\tvariant\tclaim\texpected":
         raise ValueError("Malformed grading labels")

@@ -1,0 +1,27 @@
+"""Scalar wire values shared by the finite observation readers."""
+from builtins import ValueError
+
+def integer(text ∈ str) → int:
+    # The observers write ordinary decimal digits, never expression syntax,
+    # separators, Unicode numerals or implicit surrounding whitespace.
+    digits ∈ str ← text
+    if text.startswith("-") or text.startswith("+"):
+        digits ← text[1:]
+    if not digits.isascii() or not digits.isdecimal():
+        raise ValueError("Expected an ASCII decimal integer")
+    return int(text)
+
+def side(text ∈ str) → int:
+    value ∈ int ← integer(text)
+    if value < -1 or value > 1:
+        raise ValueError("Expected an oriented side of -1, 0 or 1")
+    return value
+
+def hexadecimal(text ∈ str) → str:
+    if len(text) % 2 != 0:
+        raise ValueError("Each serialized byte requires two hexadecimal digits")
+    for index in range(len(text)):
+        character ∈ str ← text[index]
+        if not (character in "0123456789abcdefABCDEF"):
+            raise ValueError("Invalid hexadecimal byte")
+    return text.lower()

@@ -1,0 +1,51 @@
+"""Byte binding adversaries for a single static envelope. No execution claimed."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from builtins import ValueError
+import evaluate
+
+def reject(root ∈ str, identifier ∈ str, relation ∈ str) → None:
+    try:
+        evaluate.bound_inputs(root, identifier, relation)
+    except ValueError:
+        return
+    raise ValueError("An altered packet, exact input or declaration was accepted")
+
+def check(root ∈ str) → None:
+    claims ∈ list[list[str]] ← evaluate.CLAIMS
+    relations ∈ list[list[str]] ← evaluate.RELATIONS
+    claim ∈ str ← claims[7][0]
+    relation ∈ str ← relations[7][0]
+    source ∈ str ← "int accept_count(int n) { return n >= 0; }\n"
+    observation ∈ str ← "input.count\t-1\noutput\t0\n"
+    packet ∈ str ← "CLAIM\n" + claim + "\nSOURCE\n" + source + "\nOBSERVATION\n" + observation
+    full_hash ∈ str ← evaluate.digest(packet.encode())
+    identifier ∈ str ← full_hash[:20]
+    candidate ∈ str ← root + "/candidate/" + identifier + ".txt"
+    directory ∈ str ← root + "/exact-input/" + identifier
+    evaluate.write(candidate, packet)
+    components ∈ dict[str, str] ← {"source.c": source, "observation.tsv": observation, "claim.txt": claim}
+    for filename in components:
+        evaluate.write(directory + "/" + filename, components[filename])
+    original ∈ dict[str, str] ← evaluate.bound_inputs(root, identifier, relation)
+    if original["payload_sha256"] != full_hash or original["observation"] != observation:
+        raise ValueError("Complete static envelope lost its payload")
+    for filename in components:
+        path ∈ str ← directory + "/" + filename
+        evaluate.write(path, components[filename] + " ")
+        reject(root, identifier, relation)
+        evaluate.write(path, components[filename])
+    reject(root, identifier, relations[7][1])
+    # Both copies now match each other, but the old ID no longer matches.
+    changed ∈ str ← observation.replace("\n", "\r\n")
+    Path(directory + "/observation.tsv").write_bytes(changed.encode())
+    reject(root, identifier, relation)
+    Path(candidate).write_bytes(packet.replace(observation, changed).encode())
+    reject(root, identifier, relation)
+
+temporary ∈ object ← TemporaryDirectory()
+try:
+    check(temporary.name)
+finally:
+    temporary.cleanup()
+print("PASS static packet, declared relation, input byte and stale identifier adversaries")

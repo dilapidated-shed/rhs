@@ -1,6 +1,7 @@
 """Exact integer/rational, trace and snapshot relations with explicit domains."""
 from builtins import ValueError, LookupError
 import hyperplanes
+from observation_values import integer, hexadecimal
 
 def integers(text ∈ str) → list[int]:
     result ∈ list[int] ← []
@@ -8,11 +9,11 @@ def integers(text ∈ str) → list[int]:
         return result
     fields ∈ list[str] ← text.split(",")
     for field in fields:
-        result.append(int(field))
+        result.append(integer(field))
     return result
 
 def natural(text ∈ str) → int:
-    value ∈ int ← int(text)
+    value ∈ int ← integer(text)
     if value < 0:
         raise ValueError("Unsupported negative count")
     return value
@@ -136,8 +137,8 @@ def holds(relation ∈ str, observation ∈ dict[str, str]) → bool:
         recorded ∈ list[str] ← sequence(observation["observed_order"])
         count ∈ int ← natural(observation["call_count"])
         effects ∈ int ← natural(observation["effects_per_call"])
-        before ∈ int ← int(observation["effects.before"])
-        after ∈ int ← int(observation["effects.after"])
+        before ∈ int ← integer(observation["effects.before"])
+        after ∈ int ← integer(observation["effects.after"])
         return required == recorded and count == len(recorded) and after - before == effects × count
     if relation == "dimensions/scalar-vector" or relation == "dimensions/row-vectors":
         if observation["scalar_field"] != "real":
@@ -151,11 +152,11 @@ def holds(relation ∈ str, observation ∈ dict[str, str]) → bool:
             if extent < 0:
                 raise ValueError("Unsupported negative array extent")
             size ← size × extent
+        if relation == "dimensions/row-vectors" and (rank != 2 or len(shape) != 2):
+            raise ValueError("Row-vector relation requires an explicit rank-two encoding")
         if rank != len(shape) or coordinates != size:
             return False
         if relation == "dimensions/row-vectors":
-            if rank != 2:
-                raise ValueError("Row-vector relation requires an explicit rank-two encoding")
             return dimension == shape[1]
         return dimension == size
     if relation == "transform/reflection":
@@ -169,18 +170,23 @@ def holds(relation ∈ str, observation ∈ dict[str, str]) → bool:
             raise ValueError("Repeated-call relation requires two recorded calls")
         first ∈ str ← observation["state.after.1"]
         second ∈ str ← observation["state.after.2"]
-        stable ∈ bool ← first == second and observation["serialized.1"] == observation["serialized.2"]
+        first_output ∈ str ← observation["serialized.1"]
+        second_output ∈ str ← observation["serialized.2"]
+        stable ∈ bool ← first == second and first_output == second_output
         if relation == "repeat/pure":
-            return stable and first == observation["state.before"]
+            initial ∈ str ← observation["state.before"]
+            return stable and first == initial
         return stable
     if relation == "serialization/state-canonical-int":
         if natural(observation["call_count"]) != 2 or observation["encoding"] != "decimal-utf8-hex":
             raise ValueError("Unsupported recorded-call or serialization scope")
-        before ∈ int ← int(observation["state.before"])
-        increment ∈ int ← int(observation["increment"])
-        first_state ∈ int ← int(observation["state.after.1"])
-        second_state ∈ int ← int(observation["state.after.2"])
+        before ∈ int ← integer(observation["state.before"])
+        increment ∈ int ← integer(observation["increment"])
+        first_state ∈ int ← integer(observation["state.after.1"])
+        second_state ∈ int ← integer(observation["state.after.2"])
         first_bytes ∈ str ← str(first_state).encode().hex()
         second_bytes ∈ str ← str(second_state).encode().hex()
-        return first_state == before + increment and second_state == first_state + increment and observation["serialized.1"] == first_bytes and observation["serialized.2"] == second_bytes
+        first_output ∈ str ← hexadecimal(observation["serialized.1"])
+        second_output ∈ str ← hexadecimal(observation["serialized.2"])
+        return first_state == before + increment and second_state == first_state + increment and first_output == first_bytes and second_output == second_bytes
     raise LookupError("Unsupported independently declared relation")
