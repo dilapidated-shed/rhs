@@ -4,7 +4,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  actions: read
 jobs:
   compare:
     runs-on: ubuntu-24.04
@@ -15,7 +14,6 @@ jobs:
         model: [qwen-1.5b, qwen-3b]
         presentation: [source, observations]
     env:
-      GH_TOKEN: ${{ github.token }}
       ITHON_CHECK_RECEIPT: ${{ github.workspace }}/.detector-work/checked.jsonl
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -71,6 +69,7 @@ jobs:
           name: rhs-detector-${{ matrix.model }}-${{ matrix.presentation }}-${{ github.event.pull_request.head.sha || github.sha }}
           path: |
             .detector-work/checked.jsonl
+            .detector-work/baseline/work/evidence
             .detector-work/comparison
             .detector-work/grading
             .detector-work/profile

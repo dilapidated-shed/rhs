@@ -1,0 +1,149 @@
+"""Retain and replay the comparison inputs from the October 14 public experiment."""
+import hashlib
+import io
+import re
+import sys
+import zipfile
+from pathlib import Path
+from builtins import ValueError, globals, list, open
+
+ARCHIVE ∈ str ← "939159345e80e82f90493f2a78de68983a544e1498b104dfdb19e6a2092a03f4"
+FIXTURE ∈ str ← "c7d301ef23d7c6c0254b220eacdbe00aadb333a78616ac9de0ef1854f502c683"
+MANIFEST ∈ str ← "candidate/manifest.txt"
+PREFIX ∈ str ← "work/evidence/"
+
+def digest(data ∈ bytes) → str:
+    result ∈ str ← hashlib.sha256(data).hexdigest()
+    return result
+
+def required_files(manifest ∈ bytes) → list[str]:
+    ids ∈ list[str] ← manifest.decode("ascii").splitlines()
+    if len(ids) != 104:
+        raise ValueError("Expected 104 frozen packets")
+    paths ∈ list[str] ← [MANIFEST, "grading/labels.tsv", "model/findings.tsv", "model/identity.json", "model/completion.json", "model/configuration.json", "model/resolved-revision.txt"]
+    seen ∈ dict[str, bool] ← {}
+    for identifier in ids:
+        if identifier in seen or not re.fullmatch("[0-9a-f]{20}", identifier):
+            raise ValueError("Invalid or duplicate frozen packet identifier")
+        seen[identifier] ← True
+        paths.append("candidate/" + identifier + ".txt")
+        for name in ["execution.json", "input-token-ids.json", "prompt.txt", "response-token-ids.json", "response.txt"]:
+            paths.append("model/raw/" + identifier + "/" + name)
+    return paths
+
+def archive_inputs(path ∈ str) → dict[str, bytes]:
+    content ∈ bytes ← Path(path).read_bytes()
+    if digest(content) != ARCHIVE:
+        raise ValueError("Wrong original RHS archive")
+    original ∈ object ← zipfile.ZipFile(io.BytesIO(content))
+    inputs ∈ dict[str, bytes] ← {}
+    try:
+        paths ∈ list[str] ← required_files(original.read(PREFIX + MANIFEST))
+        for member in paths:
+            inputs[member] ← original.read(PREFIX + member)
+    finally:
+        original.close()
+    return inputs
+
+def encode(inputs ∈ dict[str, bytes]) → bytes:
+    lines ∈ list[str] ← ["relative_path\tutf8_unicode_escape"]
+    for path in inputs:
+        # A tab or newline inside a source, label or prompt stays in its own field.
+        field ∈ str ← inputs[path].decode("utf-8").encode("unicode_escape").decode("ascii")
+        lines.append(path + "\t" + field)
+    result ∈ str ← "\n".join(lines)
+    return (result + "\n").encode("ascii")
+
+def verified_inputs(content ∈ bytes) → dict[str, bytes]:
+    if digest(content) != FIXTURE:
+        raise ValueError("Frozen comparison fixture identity changed")
+    lines ∈ list[str] ← content.decode("ascii").splitlines()
+    inputs ∈ dict[str, bytes] ← {}
+    for line in lines[1:]:
+        fields ∈ list[str] ← line.split("\t")
+        if len(fields) != 2 or fields[0] in inputs:
+            raise ValueError("Malformed or duplicate record")
+        inputs[fields[0]] ← fields[1].encode("ascii").decode("unicode_escape").encode("utf-8")
+    paths ∈ list[str] ← required_files(inputs[MANIFEST])
+    if len(inputs) != len(paths):
+        raise ValueError("Incomplete comparison input set")
+    for path in paths:
+        if not (path in inputs):
+            raise ValueError("Missing comparison input " + path)
+        if path.startswith("candidate/") and path != MANIFEST:
+            identity ∈ str ← digest(inputs[path])
+            if path != "candidate/" + identity[:20] + ".txt":
+                raise ValueError("Packet does not match its content ID")
+    return inputs
+
+def compare(original ∈ dict[str, bytes], restored ∈ dict[str, bytes]) → None:
+    if len(original) != len(restored):
+        raise ValueError("Changed comparison input count")
+    for path in original:
+        if not (path in restored) or original[path] != restored[path]:
+            raise ValueError("Changed comparison input " + path)
+
+def restore(inputs ∈ dict[str, bytes], destination ∈ str) → None:
+    # Derive all output paths from the fixed schema and validated IDs.
+    Path(destination).mkdir(parents=True, exist_ok=False)
+    paths ∈ list[str] ← required_files(inputs[MANIFEST])
+    for path in paths:
+        target ∈ Path ← Path(destination + "/" + path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(inputs[path])
+
+def verify_directory(inputs ∈ dict[str, bytes], directory ∈ str) → None:
+    paths ∈ list[Path] ← list(Path(directory).rglob("*"))
+    observed ∈ dict[str, bytes] ← {}
+    for path in paths:
+        if path.is_symlink():
+            raise ValueError("Unexpected link in frozen input tree")
+        if path.is_file():
+            relative ∈ str ← str(path.relative_to(directory))
+            observed[relative] ← path.read_bytes()
+    compare(inputs, observed)
+
+def require_rejection(changed ∈ bytes) → None:
+    try:
+        verified_inputs(changed)
+    except ValueError:
+        return
+    raise ValueError("Admitted changed comparison evidence")
+
+def main() → None:
+    args ∈ list[str] ← sys.argv
+    if len(args) != 4:
+        raise ValueError("Expected extract ZIP TSV, verify ZIP TSV, restore TSV DIRECTORY or check TSV DIRECTORY")
+    if args[1] == "extract" or args[1] == "verify":
+        original ∈ dict[str, bytes] ← archive_inputs(args[2])
+        canonical ∈ bytes ← encode(original)
+        print("derived_sha256\t" + digest(canonical))
+        compare(original, verified_inputs(canonical))
+        if args[1] == "extract":
+            with open(args[3], "xb") as output:
+                output.write(canonical)
+        else:
+            compare(original, verified_inputs(Path(args[3]).read_bytes()))
+        print("PASS all retained files match the original RHS archive byte for byte")
+    elif args[1] == "restore" or args[1] == "check":
+        data ∈ bytes ← Path(args[2]).read_bytes()
+        inputs ∈ dict[str, bytes] ← verified_inputs(data)
+        if args[1] == "restore":
+            require_rejection(data[:-1])
+            require_rejection(data.replace(b"AGREEMENT", b"ALTERED", 1))
+            restore(inputs, args[3])
+            print("PASS changed label and truncation controls")
+        verify_directory(inputs, args[3])
+        print("PASS exact comparison input tree")
+    else:
+        raise ValueError("Unknown frozen comparison operation")
+    print("historical_rhs_commit\t65095cf491c6194fa2c754a17d9c5dc249df3c33")
+    print("historical_run\t38568391535")
+    print("historical_artifact\t11897193760")
+    print("historical_archive_sha256\t" + ARCHIVE)
+    print("fixture_sha256\t" + FIXTURE)
+
+namespace ∈ dict[str, object] ← globals()
+module_name ∈ str ← namespace.get("__name__", "")
+if module_name == "__main__":
+    main()
