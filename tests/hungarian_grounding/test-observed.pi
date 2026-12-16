@@ -1,0 +1,113 @@
+"""Replay the public grounding fixtures with a declared naming convention."""
+import sys
+from builtins import AssertionError, dict, list
+import fixtures
+
+args ∈ list[str] ← list(sys.argv)
+root ∈ str ← args[1]
+sys.path.insert(0, root)
+import rhs_names
+
+def require(condition ∈ bool, message ∈ str) → None:
+    if not condition:
+        raise AssertionError(message)
+
+def arguments(context ∈ dict[str, object]) → dict[str, int]:
+    a ∈ int ← int(context["a"])
+    b ∈ int ← int(context["b"])
+    if context["family"] == "storage":
+        return {"element_count": a, "bytes_per_element": b}
+    if context["family"] == "positions":
+        return {"linear_index": a, "columns": b}
+    require(context["family"] == "integer-width", "unknown fixture input")
+    return {"input_value": a}
+
+def observe(cases ∈ list[dict[str, object]]) → list[dict[str, str]]:
+    contexts ∈ list[dict[str, object]] ← fixtures.contexts()
+    inputs ∈ dict[str, dict[str, int]] ← {}
+    for context in contexts:
+        inputs[str(context["id"])] ← arguments(context)
+    findings ∈ list[dict[str, str]] ← []
+    for case in cases:
+        # expected_value is the return from fixtures.behavior, even for a
+        # misleading name. No computation text or grading fields go in.
+        name ∈ str ← str(case["name"])
+        actual ∈ int ← int(case["expected_value"])
+        values ∈ dict[str, int] ← dict(inputs[str(case["context"])])
+        result ∈ dict[str, str] ← rhs_names.assess(name, values, actual)
+        findings.append(dict(result))
+    return findings
+
+def matching_returns(cases ∈ list[dict[str, object]], partition ∈ str) → dict[str, str]:
+    # Use the matching run to check the expected number even on a mismatch.
+    matching ∈ dict[str, str] ← {}
+    for case in cases:
+        if case["partition"] == partition and case["agrees"] == True:
+            identifier ∈ str ← str(case["name"])
+            require(not matching.__contains__(identifier), "repeated matching case " + identifier)
+            matching[identifier] ← str(case["expected_value"])
+    return matching
+
+def grade(cases ∈ list[dict[str, object]], findings ∈ list[dict[str, str]], partition ∈ str, names ∈ int, changes ∈ int) → None:
+    matching ∈ dict[str, str] ← matching_returns(cases, partition)
+    seen ∈ dict[str, list[str]] ← {}
+    contradictions ∈ int ← 0
+    for index in range(len(cases)):
+        row ∈ dict[str, object] ← cases[index]
+        if row["partition"] != partition:
+            continue
+        name ∈ str ← str(row["name"])
+        actual ∈ str ← str(row["expected_value"])
+        if not seen.__contains__(name):
+            seen[name] ← []
+        require(not seen[name].__contains__(actual), "duplicate return for " + name)
+        seen[name].append(actual)
+        status ∈ str ← "agreement-tested"
+        if row["agrees"] == False:
+            status ← "contradiction"
+            contradictions ← contradictions + 1
+        result ∈ dict[str, str] ← findings[index]
+        require(result["expected"] == matching[name], "wrong expectation for " + name)
+        require(result["status"] == status, name + " returned " + actual + ", expected status " + status)
+    for row in cases:
+        if row["partition"] == partition and row["agrees"] == True:
+            size ∈ int ← 3 if row["family"] == "positions" else 2
+            require(len(seen[str(row["name"])]) == size, "incomplete fixed-name group " + str(row["name"]))
+    require(len(matching) == names and contradictions == changes, "changed " + partition + " denominators")
+    print(partition, len(matching), contradictions, len(seen))
+
+def coincidence(first ∈ str, second ∈ str, inputs ∈ dict[str, int], common ∈ int) → None:
+    # Different computations can coincide. A single observation cannot choose
+    # between the two names when both give the supplied return.
+    for name in [first, second]:
+        match ∈ dict[str, str] ← rhs_names.assess(name, inputs, common)
+        changed ∈ dict[str, str] ← rhs_names.assess(name, inputs, common + 1)
+        require(match["status"] == "agreement-tested", "coincident result " + name)
+        require(changed["status"] == "contradiction", "changed result " + name)
+
+def controls() → None:
+    storage ∈ dict[str, int] ← {"element_count": 11, "bytes_per_element": 1}
+    position ∈ dict[str, int] ← {"linear_index": 12, "columns": 5}
+    width ∈ dict[str, int] ← {"input_value": 321}
+    coincidence("cbTile", "ceTile", storage, 11)
+    coincidence("rwTile", "colTile", position, 2)
+    coincidence("wTile", "dwTile", width, 321)
+    for name in ["image", "collect"]:
+        result ∈ dict[str, str] ← rhs_names.assess(name, position, 2)
+        require(result["status"] == "unknown", "invented position meaning for " + name)
+    nonsense ∈ dict[str, str] ← rhs_names.assess("qxTile", storage, 11)
+    require(nonsense["status"] == "unknown", "invented byte count for qxTile")
+    other ∈ dict[str, str] ← rhs_names.assess("width", width, 321)
+    require(other["status"] == "unknown", "invented WORD meaning for width")
+
+def replay() → None:
+    corpus ∈ dict[str, object] ← fixtures.corpus(root)
+    cases ∈ list[dict[str, object]] ← list(corpus["cases"])
+    findings ∈ list[dict[str, str]] ← observe(cases)
+    require(len(cases) == 204 and len(findings) == len(cases), "incomplete grounding replay")
+    print("historical_partition agreements contradictions names_correct_across_all_computations")
+    grade(cases, findings, "train", 28, 40)
+    grade(cases, findings, "heldout", 56, 80)
+    controls()
+
+replay()

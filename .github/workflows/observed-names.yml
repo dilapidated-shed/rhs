@@ -1,0 +1,37 @@
+name: RHS observed names
+on:
+  pull_request:
+  push:
+    branches: [mean-what-you-say]
+permissions:
+  contents: read
+jobs:
+  names:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      ITHON_CHECK_RECEIPT: ${{ github.workspace }}/observed-names.jsonl
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: dilapidated-shed/ithon
+          ref: d6e83969f82512e920fb17b44326cb54f31d015c
+          path: _ithon
+          persist-credentials: false
+      - name: Score declared conventions across all fixed-name computations
+        run: _ithon/ithon tests/hungarian_grounding/test-observed.pi "$GITHUB_WORKSPACE"
+      - name: Check passive observations and ordinary program effects
+        run: _ithon/ithon tests/test-observe.pi "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/_ithon/ithon"
+      - name: Search for counterexamples in checked Ithon functions
+        run: _ithon/ithon tests/test-probe.pi "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/_ithon/ithon"
+      - name: Retain checked source identities
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: observed-names-${{ github.event.pull_request.head.sha || github.sha }}
+          path: observed-names.jsonl
+          if-no-files-found: error
