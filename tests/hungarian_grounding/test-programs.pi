@@ -1,0 +1,82 @@
+"""Separate execution challenge, all plausible names crossed with all computations."""
+import sys
+import tempfile
+import subprocess
+from pathlib import Path
+from builtins import list, dict, AssertionError
+argv ∈ list[str] ← list(sys.argv)
+root ∈ str ← argv[1]
+runner ∈ str ← argv[2]
+import fixtures
+
+def details(context ∈ dict[str, object]) → list[str]:
+    a ∈ str ← str(context["a"])
+    b ∈ str ← str(context["b"])
+    if context["family"] == "storage":
+        return ["element_count", "bytes_per_element", a + ", " + b]
+    if context["family"] == "positions":
+        return ["linear_index", "columns", a + ", " + b]
+    if context["family"] != "integer-width":
+        raise AssertionError("Unknown fixture context")
+    return ["input_value", "", a]
+
+def challenge(folder ∈ str, behavior ∈ str, rows ∈ list[dict[str, object]], contexts ∈ dict[str, list[str]]) → int:
+    expression ∈ dict[str, str] ← {
+      "row": "linear_index // columns", "index": "linear_index", "column": "linear_index % columns",
+      "byte-count": "bytes_per_element \u00d7 element_count", "element-count": "element_count",
+      "WORD": "input_value % 65536", "DWORD": "input_value % 4294967296"
+    }
+    body ∈ str ← ""
+    calls ∈ str ← ""
+    verdicts ∈ dict[str, str] ← {}
+    ordinary ∈ str ← ""
+    for row in rows:
+        if row["behavior"] != behavior:
+            continue
+        name ∈ str ← str(row["name"])
+        keys ∈ list[str] ← contexts[str(row["context"])]
+        # Escape source operators so the host frontend leaves the generated text intact.
+        formal ∈ str ← keys[0] + " \u2208 int"
+        if keys[1] != "":
+            formal ← formal + ", " + keys[1] + " \u2208 int"
+        body ← body + "def " + name + "(" + formal + ") \u2192 int:\n    return " + expression[behavior] + "\n"
+        calls ← calls + "print(" + name + "(" + keys[2] + "))\n"
+        verdicts[name] ← "agreement-tested" if row["agrees"] == True else "contradiction"
+        ordinary ← ordinary + str(row["expected_value"]) + "\n"
+    # Both commands see only the generated source. Keep labels in this parent.
+    path ∈ str ← folder + "/program.pi"
+    Path(path).write_text(body)
+    process ∈ object ← subprocess.run([runner, root + "/probe.pi", path], capture_output=True, text=True, check=True, timeout=20)
+    output ∈ str ← process.stderr
+    if int(output.count("𝕽 ")) != len(verdicts) or "execution-failure" in output or int(output.count("failed 0")) != len(verdicts):
+        raise AssertionError(output)
+    count ∈ str ← "72"
+    if behavior in ["WORD", "DWORD"]:
+        count ← "13"
+    for name in verdicts:
+        if not ("𝕽 " + name + " " + verdicts[name] + " completed " + count + " failed 0" in output):
+            raise AssertionError(name + " " + output)
+    Path(path).write_text(body + calls)
+    traced ∈ object ← subprocess.run([runner, root + "/observe.pi", "--all", path], capture_output=True, text=True, check=True, timeout=20)
+    report ∈ str ← traced.stderr
+    if int(report.count("𝕽 ")) != len(verdicts) or str(traced.stdout) != ordinary:
+        raise AssertionError(report)
+    for name in verdicts:
+        if not (" return " + name + " " + verdicts[name] + "\n" in report):
+            raise AssertionError(name + " " + report)
+    print(behavior, len(verdicts), "passed both")
+    return len(verdicts)
+
+corpus ∈ dict[str, object] ← fixtures.corpus(root)
+contexts ∈ list[dict[str, object]] ← fixtures.contexts()
+by_id ∈ dict[str, list[str]] ← {}
+for context in contexts:
+    by_id[str(context["id"])] ← details(context)
+cases ∈ list[dict[str, object]] ← list(corpus["cases"])
+total ∈ int ← 0
+with tempfile.TemporaryDirectory() as directory:
+    for facet in ["byte-count", "element-count", "index", "row", "column", "WORD", "DWORD"]:
+        total ← total + challenge(str(directory), facet, cases, by_id)
+if total != 204:
+    raise AssertionError("Incomplete")
+print(total, "checked functions in each mode")

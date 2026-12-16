@@ -80,6 +80,13 @@ the returned findings. The 204 public cases contain 84 matching and
 This tests implementation of the conventions. It cannot measure learning
 an unfamiliar vocabulary or understanding arbitrary prose.
 
+[The execution test](../tests/hungarian_grounding/test-programs.pi) renders
+the 204 combinations as actual Ithon functions. The observer sees the
+historical inputs. The probe receives only the module and selects inputs
+itself. Neither process receives the grading labels. The test compares
+the program's standard output against the original fixture returns as well
+as grading the two commands separately.
+
 The tests also check cases in which bytes and elements, rows and columns,
 or both word widths produce the same number. Observing one such input
 cannot distinguish the computations. The original encoder measurements,
