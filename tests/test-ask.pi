@@ -101,7 +101,30 @@ def check_recovery() → None:
             raise AssertionError(invalid[index])
     check_reply(replies[-1], "contradiction", True)
 
+def check_peer_exchange() → None:
+    original ∈ str ← Path(root + "/examples/buffer-question.jsonl").read_text().strip()
+    changed ∈ str ← original.replace("buf passed to memcpy", "no call recorded")
+    missing ∈ str ← original.replace('"actual":7', '"unavailable":"trace skipped"')
+    lines ∈ list[str] ← [original, changed, missing]
+    for component in ["vector", "cart", "language_model"]:
+        command ∈ list[str] ← [ithon, root + "/examples/mock-component.pi", component]
+        payload ∈ str ← "\n".join(lines)
+        process ∈ object ← subprocess.run(command, input=payload, capture_output=True, text=True, timeout=20, check=True)
+        lines ← process.stdout.splitlines()
+    replies ∈ list[dict[str, object]] ← exchange("ask.pi", lines)
+    check_reply(replies[0], "contradiction", True)
+    check_reply(replies[1], "contradiction", False)
+    check_reply(replies[2], "insufficient_evidence", False)
+    question ∈ object ← replies[0]["question"]
+    opinions ∈ list[object] ← list(question.get("opinions"))
+    summary ∈ str ← opinions[2].get("evidence")
+    if not ("vector=agreement at mock/neighbors:3" in summary and "cart=contradiction at mock/tree:leaf-4" in summary):
+        raise AssertionError("peer lost upstream evidence")
+    if not ("mock/store.c:12" in str(opinions[0].get("evidence"))):
+        raise AssertionError("missing context source")
+
 check_compiler()
 check_opinions()
+check_peer_exchange()
 check_recovery()
-print("compiler, component evidence and error recovery passed")
+print("compiler, component exchange and error recovery passed")

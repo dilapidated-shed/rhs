@@ -77,3 +77,23 @@ the rule and opinions. Insufficient evidence abstains. Check conflict
 separately from status, which always describes the declared rule. Even
 unanimous opinions cannot supply an unavailable result. No component runs
 inside the pipe. The mock records exercise interchange only.
+
+## Replay the exchange across processes
+
+Each [mock peer](../examples/mock-component.pi) accepts a version 1 question
+and emits the same question with its own opinion appended. A caller can
+omit or reorder stages. Here the last peer records which sources it saw.
+
+```text
+../ithon/ithon examples/mock-component.pi vector < examples/buffer-question.jsonl |
+  ../ithon/ithon examples/mock-component.pi cart |
+  ../ithon/ithon examples/mock-component.pi language_model |
+  ../ithon/ithon ask.pi
+```
+
+The mocks assume well-formed fixture input. They use a literal context
+match, a hand-written branch and a summary of prior opinions respectively.
+They run no learned models. In this fixture, removing the memcpy fact
+causes the vector mock to abstain. The conflict flag clears while the
+same numerical contradiction remains. Withholding the result instead
+leaves all three peers and the rule without enough evidence.

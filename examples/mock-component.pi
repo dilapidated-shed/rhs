@@ -1,0 +1,57 @@
+"""One mock peer per process. Pass the enriched question to any other peer."""
+import json
+import sys
+from builtins import ValueError, list, dict
+
+def opinion(component ∈ str, status ∈ str, evidence ∈ str, source ∈ str) → dict[str, str]:
+    return {"component": component, "status": status, "evidence": evidence, "source": source}
+
+def mock_vector(question ∈ object) → dict[str, str]:
+    inputs ∈ object ← question.get("inputs")
+    count ∈ int ← inputs.get("element_count", -1)
+    if count < 0 or str(question.get("actual")) != str(count):
+        return opinion("vector", "insufficient_evidence", "no matching element count", "mock/neighbors:0")
+    empty ∈ list[object] ← []
+    context ∈ list[object] ← list(question.get("context", empty))
+    for item in context:
+        if str(item.get("fact")) == "buf passed to memcpy":
+            evidence ∈ str ← "mock neighbors use element counts near " + str(item.get("source"))
+            return opinion("vector", "agreement", evidence, "mock/neighbors:3")
+    return opinion("vector", "insufficient_evidence", "missing buffer context", "mock/neighbors:0")
+
+def mock_cart(question ∈ object) → dict[str, str]:
+    inputs ∈ object ← question.get("inputs")
+    width ∈ int ← inputs.get("bytes_per_element", 0)
+    count ∈ int ← inputs.get("element_count", -1)
+    if width > 1 and count > 0 and str(question.get("actual")) == str(count):
+        return opinion("cart", "contradiction", "width > 1 and result equals positive count", "mock/tree:leaf-4")
+    return opinion("cart", "insufficient_evidence", "outside example leaf", "mock/tree:other")
+
+def mock_language_model(opinions ∈ list[object]) → dict[str, str]:
+    sources ∈ list[str] ← []
+    for prior in opinions:
+        sources.append(str(prior.get("component")) + "=" + str(prior.get("status")) + " at " + str(prior.get("source")))
+    summary ∈ str ← ", ".join(sources)
+    return opinion("language_model", "insufficient_evidence", "no independent observation. Received " + summary, "mock/review:1")
+
+def contribute(component ∈ str, question ∈ object, opinions ∈ list[object]) → dict[str, str]:
+    if component == "vector":
+        return mock_vector(question)
+    if component == "cart":
+        return mock_cart(question)
+    if component == "language_model":
+        return mock_language_model(opinions)
+    raise ValueError("unknown mock component")
+
+arguments ∈ list[str] ← list(sys.argv)
+stream ∈ object ← sys.stdin
+while True:
+    line ∈ str ← stream.readline()
+    if line == "":
+        break
+    question ∈ dict[str, object] ← json.loads(line)
+    empty ∈ list[object] ← []
+    opinions ∈ list[object] ← list(question.get("opinions", empty))
+    opinions.append(contribute(arguments[1], question, opinions))
+    question["opinions"] ← opinions
+    print(json.dumps(question), flush=True)
