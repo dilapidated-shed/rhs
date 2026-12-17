@@ -1,0 +1,5 @@
+element_count ∈ int ← 7
+bytes_per_element ∈ int ← 4
+cbBuffer ∈ int ← 7
+cbPayload ∈ int ← 7 × 4
+cbRuntime ∈ int ← element_count × bytes_per_element

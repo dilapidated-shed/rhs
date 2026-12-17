@@ -1,0 +1,107 @@
+"""Exercise the actual pipe and compiler example, including recovery after bad lines."""
+import json
+import subprocess
+import sys
+from pathlib import Path
+from builtins import AssertionError, list, dict, reversed
+
+arguments ∈ list[str] ← list(sys.argv)
+root ∈ str ← arguments[1]
+ithon ∈ str ← arguments[2]
+sample ∈ str ← Path(root + "/examples/component-question.jsonl").read_text().strip()
+
+def exchange(program ∈ str, lines ∈ list[str]) → list[dict[str, object]]:
+    command ∈ list[str] ← [ithon, root + "/" + program, root, ithon]
+    payload ∈ str ← "\n".join(lines)
+    process ∈ object ← subprocess.run(command, input=payload, capture_output=True, text=True, timeout=20)
+    if int(process.returncode) != 0 or str(process.stderr) != "":
+        raise AssertionError(str(process.stderr))
+    rows ∈ list[str] ← process.stdout.splitlines()
+    replies ∈ list[dict[str, object]] ← []
+    for row in rows:
+        reply ∈ dict[str, object] ← json.loads(row)
+        replies.append(reply)
+    return replies
+
+def check_reply(reply ∈ dict[str, object], status ∈ str, conflict ∈ bool) → None:
+    if str(reply["status"]) != status or str(reply["conflict"]) != str(conflict):
+        raise AssertionError(str(reply))
+
+def check_compiler() → None:
+    replies ∈ list[dict[str, object]] ← exchange("examples/compiler.pi", [])
+    if len(replies) != 3:
+        raise AssertionError("expected three stores")
+    check_reply(replies[0], "contradiction", False)
+    check_reply(replies[1], "agreement", False)
+    check_reply(replies[2], "insufficient_evidence", False)
+    rule ∈ object ← replies[0]["rule"]
+    if str(rule.get("expected")) != "28" or str(rule.get("actual")) != "7" or str(rule.get("meaning")) != "byte-count":
+        raise AssertionError("wrong witness")
+
+def check_opinions() → None:
+    request ∈ dict[str, object] ← json.loads(sample)
+    opinions ∈ list[object] ← list(request["opinions"])
+    request["opinions"] ← list(reversed(opinions))
+    reversed_sample ∈ str ← json.dumps(request)
+    missing ∈ str ← sample.replace('"actual":7', '"unavailable":"trace skipped"')
+    unanimous ∈ str ← missing.replace('"contradiction"', '"agreement"').replace('"insufficient_evidence"', '"agreement"')
+    single_position ∈ str ← sample.replace('"contradiction"', '"agreement"')
+    lines ∈ list[str] ← [
+        sample,
+        single_position,
+        reversed_sample,
+        missing,
+        unanimous,
+        sample.replace("cbBuffer", "cgBuffer"),
+        sample.replace('"bytes_per_element"', '"other"'),
+        sample.replace('"actual":7', '"actual":28')
+    ]
+    replies ∈ list[dict[str, object]] ← exchange("ask.pi", lines)
+    if len(replies) != len(lines):
+        raise AssertionError("lost reply")
+    for index in range(len(lines)):
+        expected ∈ str ← json.dumps(json.loads(lines[index]), sort_keys=True)
+        received ∈ str ← json.dumps(replies[index]["question"], sort_keys=True)
+        if expected != received or str(replies[index]["id"]) != "store-3":
+            raise AssertionError("lost provenance")
+    check_reply(replies[0], "contradiction", True)
+    check_reply(replies[1], "contradiction", True)
+    check_reply(replies[2], "contradiction", True)
+    check_reply(replies[3], "insufficient_evidence", True)
+    check_reply(replies[4], "insufficient_evidence", False)
+    check_reply(replies[5], "insufficient_evidence", True)
+    check_reply(replies[6], "insufficient_evidence", True)
+    check_reply(replies[7], "agreement", True)
+
+def check_recovery() → None:
+    invalid ∈ list[str] ← [
+        "{",
+        "null",
+        "[]",
+        "{}",
+        "",
+        sample.replace('"version":1', '"version":true'),
+        sample.replace('"actual":7', '"actual":null'),
+        sample.replace('"actual":7', '"actual":7,"actual":28'),
+        sample.replace('"actual":7', '"actual":7,"unavailable":"lost"'),
+        sample.replace('"element_count":7', '"element_count":false'),
+        sample.replace('"cart"', '"vector"'),
+        sample.replace('"cart"', '"unknown"'),
+        sample.replace("mock/tree:leaf-4", " "),
+        sample.replace('"fact"', '"claim"'),
+        sample.replace('"agreement"', '"confirmed"')
+    ]
+    invalid.append(sample)
+    replies ∈ list[dict[str, object]] ← exchange("ask.pi", invalid)
+    if len(replies) != len(invalid):
+        raise AssertionError("framing failure")
+    for index in range(len(invalid) - 1):
+        reply ∈ dict[str, object] ← replies[index]
+        if "status" in reply or str(reply.get("error", "")) == "":
+            raise AssertionError(invalid[index])
+    check_reply(replies[-1], "contradiction", True)
+
+check_compiler()
+check_opinions()
+check_recovery()
+print("compiler, component evidence and error recovery passed")

@@ -1,0 +1,114 @@
+"""One compiler question and one answer per UTF-8 line."""
+import json
+import sys
+from builtins import ValueError, RecursionError, type, dict, list, tuple
+import rhs_names
+
+def unique_fields(pairs ∈ list[tuple[str, object]]) → dict[str, object]:
+    record ∈ dict[str, object] ← {}
+    for pair in pairs:
+        key ∈ str ← pair[0]
+        if key in record:
+            raise ValueError("duplicate field")
+        record[key] ← pair[1]
+    return record
+
+def check_fields(record ∈ object, required ∈ list[str], optional ∈ list[str]) → None:
+    if type(record) != dict:
+        raise ValueError("expected an object")
+    keys ∈ list[str] ← list(record.keys())
+    for key in required:
+        if not (key in keys):
+            raise ValueError("missing " + key)
+    for field in keys:
+        if not (field in required) and not (field in optional):
+            raise ValueError("unexpected field " + field)
+
+def read_text(value ∈ object, field ∈ str) → str:
+    trimmed ∈ str ← str(value).strip()
+    if type(value) != str or trimmed == "":
+        raise ValueError("expected nonempty text for " + field)
+    return str(value)
+
+def read_records(value ∈ object, fields ∈ list[str]) → list[dict[str, str]]:
+    if type(value) != list:
+        raise ValueError("expected an array")
+    records ∈ list[dict[str, str]] ← []
+    items ∈ list[object] ← list(value)
+    for item in items:
+        check_fields(item, fields, [])
+        record ∈ dict[str, str] ← {}
+        for field in fields:
+            record[field] ← read_text(item.get(field), field)
+        records.append(record)
+    return records
+
+def read_inputs(value ∈ object) → dict[str, int]:
+    if type(value) != dict:
+        raise ValueError("expected inputs object")
+    inputs ∈ dict[str, int] ← {}
+    keys ∈ list[str] ← list(value.keys())
+    for key in keys:
+        trimmed ∈ str ← key.strip()
+        if trimmed == "" or type(value.get(key)) != int:
+            raise ValueError("expected named integer inputs")
+        inputs[key] ← int(value.get(key))
+    return inputs
+
+def assess_observation(question ∈ object, name ∈ str, inputs ∈ dict[str, int]) → dict[str, str]:
+    keys ∈ list[str] ← list(question.keys())
+    if "actual" in keys and "unavailable" in keys:
+        raise ValueError("supply either actual or unavailable")
+    if "unavailable" in keys:
+        reason ∈ str ← read_text(question.get("unavailable"), "unavailable")
+        return rhs_names.unknown(name, reason)
+    if type(question.get("actual")) != int:
+        raise ValueError("expected integer actual or unavailable reason")
+    return rhs_names.assess(name, inputs, int(question.get("actual")))
+
+def has_conflict(status ∈ str, opinions ∈ list[dict[str, str]]) → bool:
+    seen ∈ list[str] ← []
+    positions ∈ list[str] ← [status]
+    for opinion in opinions:
+        component ∈ str ← opinion["component"]
+        if not (component in ["vector", "cart", "language_model"]) or component in seen:
+            raise ValueError("unknown or repeated component")
+        seen.append(component)
+        if not (opinion["status"] in ["agreement", "contradiction", "insufficient_evidence"]):
+            raise ValueError("invalid component status")
+        positions.append(opinion["status"])
+    return "agreement" in positions and "contradiction" in positions
+
+def answer(question ∈ object) → dict[str, object]:
+    check_fields(question, ["version", "id", "name", "inputs", "source"], ["actual", "unavailable", "context", "opinions"])
+    if type(question.get("version")) != int or int(question.get("version")) != 1:
+        raise ValueError("expected version 1")
+    identifier ∈ str ← read_text(question.get("id"), "id")
+    name ∈ str ← read_text(question.get("name"), "name")
+    source ∈ str ← read_text(question.get("source"), "source")
+    inputs ∈ dict[str, int] ← read_inputs(question.get("inputs"))
+    empty ∈ list[object] ← []
+    context ∈ list[dict[str, str]] ← read_records(question.get("context", empty), ["fact", "source"])
+    opinions ∈ list[dict[str, str]] ← read_records(question.get("opinions", empty), ["component", "status", "evidence", "source"])
+    finding ∈ dict[str, str] ← assess_observation(question, name, inputs)
+    statuses ∈ dict[str, str] ← {"agreement-tested": "agreement", "unknown": "insufficient_evidence", "contradiction": "contradiction"}
+    status ∈ str ← statuses[finding["status"]]
+    conflict ∈ bool ← has_conflict(status, opinions)
+    response ∈ dict[str, object] ← dict(version=1, id=identifier, status=status, conflict=conflict, rule=finding, question=question)
+    return response
+
+def respond(line ∈ bytes) → str:
+    try:
+        question ∈ object ← json.loads(line.decode("utf-8"), object_pairs_hook=unique_fields)
+        return str(json.dumps(answer(question)))
+    except ValueError as error:
+        return str(json.dumps({"version": 1, "error": str(error)}))
+    except RecursionError:
+        return '{"version":1,"error":"nesting limit"}'
+
+stream ∈ object ← sys.stdin.buffer
+while True:
+    line ∈ bytes ← stream.readline()
+    if len(line) == 0:
+        break
+    print(respond(line), flush=True)
