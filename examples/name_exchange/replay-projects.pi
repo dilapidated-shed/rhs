@@ -1,0 +1,60 @@
+"""Reproduce the four December 17 tables and change one helper in a scratch copy."""
+import hashlib
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from builtins import list, AssertionError
+
+args ∈ list[str] ← list(sys.argv)
+runner ∈ str ← str(Path(args[1]).resolve())
+scanner ∈ str ← str(Path(__file__).with_name("scan.pi").resolve())
+projects ∈ object ← Path(args[2]).resolve()
+output ∈ object ← Path(args[3]).resolve()
+output.mkdir(exist_ok=False)
+
+
+def run(root ∈ object, label ∈ str) → str:
+    process ∈ object ← subprocess.run([runner, scanner, str(root)], capture_output=True, timeout=90)
+    log ∈ str ← process.stderr.decode()
+    print(label, log)
+    process.check_returncode()
+    output.joinpath(label + ".log").write_text(log)
+    output.joinpath(label + ".tsv").write_bytes(process.stdout)
+    return str(process.stdout.decode())
+
+
+def reproduce(name ∈ str, expected ∈ str) → None:
+    table ∈ str ← run(projects.joinpath(name), name)
+    digest ∈ str ← hashlib.sha256(table.encode()).hexdigest()
+    print(name, digest)
+    if digest != expected:
+        raise AssertionError("Different advice table for " + name)
+
+
+def change_helper(root ∈ object) → None:
+    directory ∈ object ← projects.joinpath("ai-ci/validators")
+    caller ∈ object ← root.joinpath("accept_rhs_native.pi")
+    helper ∈ object ← root.joinpath("rhs_findings.pi")
+    original ∈ bytes ← directory.joinpath("accept_rhs_native.pi").read_bytes()
+    caller.write_bytes(original)
+    alone ∈ str ← run(root, "without-helper")
+    source ∈ str ← directory.joinpath("rhs_findings.pi").read_text()
+    helper.write_text(source)
+    linked ∈ str ← run(root, "with-helper")
+    if int(source.count("hashlib.sha256(data).hexdigest()")) != 1:
+        raise AssertionError("expected one target expression")
+    helper.write_text(source.replace("hashlib.sha256(data).hexdigest()", "hashlib.sha512(data).hexdigest()"))
+    changed ∈ str ← run(root, "changed-helper")
+    marker ∈ str ← "rhs_findings.digest returns sha256"
+    if marker in alone or marker in changed or int(linked.count(marker)) != 4 or bytes(caller.read_bytes()) != original:
+        raise AssertionError("the four SHA-256 suggestions must follow the helper")
+    print("Unchanged caller, SHA-256 suggestions absent / present / changed", 0, 4, 0)
+
+
+reproduce("ai-ci", "aa561786a30125ed012370f84f733984dbaaaf542ee56e116b593bd4cc44d46c")
+reproduce("catfood", "5ad50d87fdf708423189e1642ee49d78afc8c4184f96d1540396bca117a4dd75")
+reproduce("wegert", "31aa836ab480c2a6631f642081337e6f2ff60f308f7631cf765cb035e28add14")
+reproduce("ASE", "5abe75ef8fb6a39c26a003ff2ab4c26fc1f3a009fd5fc0b23e386b3f4d68e819")
+with tempfile.TemporaryDirectory() as temporary:
+    change_helper(Path(temporary))

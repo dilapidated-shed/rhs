@@ -1,0 +1,131 @@
+"""Inspect checked trees only. No execution or import of project code."""
+import ast
+import re
+from builtins import list, dict, isinstance, type
+from ithon_frontend import check_source
+from project_index import Index
+from context_vectors import direction, words
+
+
+def collect(index ∈ Index, path ∈ str, source ∈ str) → None:
+    tree ∈ object ← check_source(source, path)
+    index.modules.setdefault(path, tree)
+    nodes ∈ list[object] ← list(ast.walk(tree))
+    for node in nodes:
+        if isinstance(node, ast.Name):
+            index.word(path, node.lineno, node.id)
+        if isinstance(node, ast.arg):
+            index.word(path, node.lineno, node.arg)
+        if isinstance(node, ast.Attribute):
+            index.word(path, node.lineno, node.attr)
+        if isinstance(node, ast.alias):
+            index.word(path, node.lineno, node.asname or node.name)
+    body ∈ list[object] ← tree.body
+    for item in body:
+        if isinstance(item, ast.FunctionDef):
+            visibility ∈ str ← "unknown"
+            if item.name.startswith("_") and not item.name.startswith("__"):
+                visibility ← "local"
+            index.function(path, item.lineno, item.name, visibility)
+            inspect_body(index, path, item, item.name)
+        if isinstance(item, ast.ClassDef):
+            methods ∈ list[object] ← item.body
+            for method in methods:
+                if isinstance(method, ast.FunctionDef):
+                    inspect_body(index, path, method, str(item.name) + "." + str(method.name))
+
+
+def inspect_body(index ∈ Index, path ∈ str, function ∈ object, owner ∈ str) → None:
+    nodes ∈ list[object] ← list(ast.walk(function))
+    writes ∈ dict[str, int] ← {}
+    for node in nodes:
+        if node != function and isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.Lambda, ast.Global, ast.Nonlocal)):
+            return
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            key ∈ str ← node.id
+            writes[key] ← int(writes.get(key, 0)) + 1
+        if isinstance(node, ast.arg):
+            index.parameter(path, node.lineno, owner, node.arg)
+    for node in nodes:
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            buffer_use(index, path, owner, node)
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets ∈ list[object] ← [node.target] if isinstance(node, ast.AnnAssign) else list(node.targets)
+            if len(targets) != 1 or not isinstance(targets[0], ast.Name):
+                continue
+            name ∈ str ← targets[0].id
+            if writes[name] == 1:
+                index.declaration(path, node.lineno, owner, name)
+                assignment(index, path, owner, node, name)
+
+
+def buffer_use(index ∈ Index, path ∈ str, owner ∈ str, call ∈ object) → None:
+    args ∈ list[object] ← call.args
+    method ∈ str ← call.func.attr
+    role ∈ str ← direction(method)
+    if not role or not args or not isinstance(args[0], ast.Name):
+        return
+    name ∈ str ← args[0].id
+    parts ∈ list[str] ← words(name)
+    if parts and parts[-1] in ["buf", "buffer"] and len(parts) <= 2:
+        index.use(path, call.lineno, owner, name, method + " argument 0", role + "_buffer")
+
+
+def identifier(node ∈ object) → str:
+    if isinstance(node, ast.Name):
+        return str(node.id)
+    return ""
+
+
+def key_literal(node ∈ object) → str:
+    if isinstance(node, ast.Constant) and type(node.value) == str:
+        if re.fullmatch("[a-z][a-z0-9_]{2,48}", node.value):
+            return str(node.value)
+    return ""
+
+
+def assignment(index ∈ Index, path ∈ str, owner ∈ str, node ∈ object, name ∈ str) → None:
+    value ∈ object ← node.value
+    key ∈ str ← ""
+    if isinstance(value, ast.Subscript):
+        key ← key_literal(value.slice)
+    if isinstance(value, ast.Attribute) and str(value.attr) == "returncode" and name in ["rc", "code", "status"]:
+        receiver ∈ str ← identifier(value.value)
+        result ∈ str ← "return_code"
+        if receiver and not (receiver in ["result", "process", "child", "completed", "p"]):
+            result ← receiver + "_return_code"
+        index.use(path, node.lineno, owner, name, receiver + ".returncode", result)
+    if isinstance(value, ast.Call):
+        args ∈ list[object] ← value.args
+        if identifier(value.func) == "field" and len(args) == 2:
+            key ← key_literal(args[1])
+        if identifier(value.func) == "len" and len(args) == 1 and name in ["length", "n", "size", "count"]:
+            operand ∈ str ← identifier(args[0])
+            if len(operand) > 2:
+                index.use(path, node.lineno, owner, name, "len(" + operand + ")", operand + "_length")
+        if isinstance(value.func, ast.Attribute):
+            if str(value.func.attr) == "get" and args:
+                key ← key_literal(args[0])
+            method_result(index, path, owner, node, name)
+    if key and key != name and (key.endswith("_" + name) or name in ["value", "val", "v", "item"]):
+        index.use(path, node.lineno, owner, name, "literal field " + key, key)
+
+
+def method_result(index ∈ Index, path ∈ str, owner ∈ str, node ∈ object, name ∈ str) → None:
+    method ∈ str ← node.value.func.attr
+    receiver ∈ object ← node.value.func.value
+    if method == "hexdigest" and name in ["sha", "digest", "hash"] and isinstance(receiver, ast.Call):
+        values ∈ list[object] ← receiver.args
+        if isinstance(receiver.func, ast.Attribute) and str(receiver.func.attr) == "sha256" and len(values) == 1:
+            data ∈ str ← identifier(values[0])
+            if data and identifier(receiver.func.value) == "hashlib":
+                index.use(path, node.lineno, owner, name, "sha256 of " + data, data + "_sha256")
+    if method in ["read_bytes", "read_text"] and name in ["text", "data", "raw", "contents", "content"]:
+        base ∈ str ← identifier(receiver)
+        if base in ["path", "file"] and owner.startswith("read_"):
+            base ← owner[5:]
+        if not base or base in ["path", "file", "p", "self", "target"]:
+            return
+        root ∈ str ← base.removesuffix("_path")
+        if root and not root.endswith(method[4:]):
+            index.use(path, node.lineno, owner, name, method + " in " + owner, root + method[4:])

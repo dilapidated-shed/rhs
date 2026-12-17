@@ -1,5 +1,7 @@
 # What does `cg` tell the caller?
 
+[Scan a source tree](project-discovery.md) to collect names and uses automatically. The [four-project study](project-discovery.md#december-17-replay) shows how another file affects a suggestion.
+
 Suppose Cheddar Getter has a local function named `cgReadInvoice`. The title
 explains the initials. Whether to keep them depends on what the reader could
 confuse with this function.

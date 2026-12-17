@@ -81,7 +81,7 @@ def review(subject ∈ Subject, proposal ∈ Message, history ∈ Sequence[Messa
             links.append(message.number)
             results.append(note.value)
     if results == ["role-matches"]:
-        return Advice("suggest", original, candidate, "The name distinguishes the direction at this use", tuple(sites), tuple(links))
+        return Advice("suggest", original, candidate, "The name describes the role at this use", tuple(sites), tuple(links))
     if results == ["stem-preserved"] and str(subject.kind) == "function":
         contrast ∈ list[str] ← counterpart(facts, candidate, original)
         if contrast:

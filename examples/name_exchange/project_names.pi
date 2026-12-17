@@ -1,0 +1,267 @@
+"""Join the project index to the naming exchange. All outputs are advisory."""
+import keyword
+from imported_roles import imported_calls
+import re
+from builtins import list, dict, tuple, sorted, next, iter
+from typing import Sequence, NamedTuple
+from project_index import Binding, Index, site
+from discovery import Project
+from exchange import Advice, Fact, Message, Subject, Turn, exchange
+from advisers import cart_mock
+from context_vectors import initials, words, candidates
+
+
+C_KEYWORDS ∈ list[str] ← "auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while".split()
+
+
+class Question(NamedTuple):
+    location ∈ str ← ""
+    owner ∈ str ← ""
+    subject ∈ Subject ← Subject()
+
+
+def project_prefixes(title ∈ str) → list[str]:
+    terms ∈ list[str] ← words(title)
+    prefixes ∈ list[str] ← []
+    spellings ∈ list[str] ← [initials(terms), "".join(terms), "_".join(terms)]
+    for spelling in spellings:
+        if len(spelling) >= 2 and not (spelling in prefixes):
+            prefixes.append(spelling)
+    return prefixes
+
+
+def unprefixed(name ∈ str, prefixes ∈ list[str]) → str:
+    plain ∈ str ← name.removeprefix("_")
+    private ∈ str ← "_" if name.startswith("_") else ""
+    for prefix in prefixes:
+        if plain.startswith(prefix + "_"):
+            return private + plain[len(prefix) + 1:]
+        if plain.startswith(prefix) and len(plain) > len(prefix) and plain[len(prefix)].isupper():
+            return private + str("_".join(words(plain[len(prefix):])))
+    return ""
+
+
+def matching_words(index ∈ Index, part ∈ str) → list[Fact]:
+    """One source per distinct expansion. A second spelling is a rival, not a vote."""
+    names ∈ dict[str, dict[str, int]] ← index.names
+    examples ∈ dict[str, Fact] ← {}
+    ordered ∈ list[str] ← sorted(names)
+    for spelling in ordered:
+        if str(spelling.lower()) == part:
+            continue
+        witness ∈ Fact ← Fact("", "vocabulary", spelling)
+        meanings ∈ dict[str, str] ← candidates(part, witness)
+        for meaning in meanings:
+            if not (meaning in examples):
+                path ∈ str ← str(next(iter(names[spelling])))
+                examples[meaning] ← Fact(site(path, names[spelling][path]), "vocabulary", spelling)
+    return list(examples.values())
+
+
+
+def conventions(index ∈ Index) → dict[str, dict[str, dict[str, str]]]:
+    """Only a complete matching compound in another file can supply an expansion."""
+    names ∈ dict[str, dict[str, int]] ← index.names
+    declarations ∈ dict[Binding, str] ← index.declarations
+    forms ∈ dict[str, dict[str, dict[str, str]]] ← {}
+    for key in declarations:
+        spelling ∈ str ← key.name
+        if not ("_" in spelling) or not re.fullmatch("[a-z][a-z0-9_]+", spelling):
+            continue
+        terms ∈ list[str] ← spelling.split("_")
+        for offset in range(len(terms)):
+            word ∈ str ← terms[offset]
+            for width in range(3, 6):
+                if len(word) >= width + 2:
+                    shorter ∈ list[str] ← list(terms)
+                    shorter[offset] ← word[:width]
+                    alias ∈ str ← "_".join(shorter)
+                    if alias in names:
+                        forms.setdefault(alias, dict()).setdefault(spelling, dict()).setdefault(key.path, declarations[key])
+    return forms
+
+
+def add_alternatives(index ∈ Index, uses ∈ dict[Binding, list[Fact]]) → None:
+    forms ∈ dict[str, dict[str, dict[str, str]]] ← conventions(index)
+    declarations ∈ dict[Binding, str] ← index.declarations
+    for key in declarations:
+        name ∈ str ← key.name
+        if not (name in forms) or key in uses:
+            continue
+        for spelling in forms[name]:
+            for path in forms[name][spelling]:
+                if path != str(key.path):
+                    fact ∈ Fact ← Fact(declarations[key], "parallel spelling", spelling)
+                    uses.setdefault(key, list()).append(fact)
+                    break
+
+
+def questions(project ∈ Project) → list[Question]:
+    index ∈ Index ← project.index
+    prefixes ∈ list[str] ← project_prefixes(project.title.value)
+    uses ∈ dict[Binding, list[Fact]] ← dict(index.uses)
+    add_alternatives(index, uses)
+    citations ∈ dict[Binding, str] ← imported_calls(index, uses)
+    functions ∈ dict[str, list[Fact]] ← index.functions
+    for name in functions:
+        stem ∈ str ← unprefixed(name, prefixes)
+        if not stem or not stem.isidentifier() or keyword.iskeyword(stem) or stem in C_KEYWORDS:
+            continue
+        for declaration in functions[name]:
+            path ∈ str ← str(declaration.site.rsplit(":", 1).__getitem__(0))
+            uses[Binding(path, "", name)] ← [Fact(declaration.site, "project prefix", stem)]
+    by_destination ∈ dict[Binding, list[Binding]] ← {}
+    for key in uses:
+        for use in uses[key]:
+            group ∈ Binding ← Binding(key.path, key.owner, use.value)
+            if not (key in by_destination.setdefault(group, list())):
+                by_destination[group].append(key)
+    result ∈ list[Question] ← []
+    for key in uses:
+        item ∈ Question ← question(project, key, uses[key], by_destination, citations)
+        result.append(item)
+    return result
+
+
+def check_prefix(project ∈ Project, key ∈ Binding, location ∈ str, use ∈ Fact, facts ∈ list[Fact]) → None:
+    tokens ∈ list[str] ← words(key.name)
+    if not tokens:
+        return
+    function ∈ bool ← not key.owner
+    if not function and not (tokens[-1] in ["buffer", "buf"]):
+        return
+    prefix ∈ str ← tokens[0]
+    prefixes ∈ list[str] ← project_prefixes(project.title.value)
+    title ∈ list[str] ← words(project.title.value)
+    if not function and len(tokens) > 1 and not (prefix in prefixes) and str(use.kind) != "parallel spelling":
+        facts.append(Fact(location + "#qualifier", "uncertain", "The qualifier may carry information"))
+    if prefix in prefixes and prefix == str(initials(title)):
+        expansions ∈ list[Fact] ← matching_words(project.index, prefix)
+        for expansion in expansions:
+            terms ∈ list[str] ← words(expansion.value)
+            if len(terms) > 1 and str(initials(terms)) == prefix and terms != title:
+                facts.append(Fact(str(expansion.site) + "#rival", "uncertain", "Project initials also fit " + str(expansion.value)))
+                break
+    if function:
+        names ∈ dict[str, dict[str, int]] ← project.index.names
+        definitions ∈ dict[str, list[Fact]] ← project.index.functions
+        for peer in definitions:
+            if peer == str(key.name) or not (key.path in names[peer]):
+                continue
+            parts ∈ list[str] ← words(peer)
+            if len(parts) >= 3 and len(parts[0]) <= 4 and parts[1:] == tokens[1:]:
+                witness ∈ str ← site(key.path, names[peer][key.path])
+                facts.append(Fact(witness + "#parallel", "uncertain", "Also visible under another prefix as " + peer))
+                break
+
+
+def question(project ∈ Project, key ∈ Binding, uses ∈ list[Fact], groups ∈ dict[Binding, list[Binding]], citations ∈ dict[Binding, str]) → Question:
+    index ∈ Index ← project.index
+    name ∈ str ← key.name
+    path ∈ str ← key.path
+    location ∈ str ← uses[0].site
+    kind ∈ str ← "variable"
+    scope ∈ str ← "local"
+    if not key.owner:
+        kind ← "function"
+        definitions ∈ list[Fact] ← index.functions.get(name)
+        for declaration in definitions:
+            if str(declaration.site) == location:
+                scope ← declaration.value
+    elif key in index.parameters:
+        kind ← "parameter"
+        scope ← "unknown"
+    facts ∈ list[Fact] ← [project.title, Fact(location + "#scope", "scope", scope)]
+    check_prefix(project, key, location, uses[0], facts)
+    seen ∈ list[str] ← []
+    for use in uses:
+        candidate ∈ str ← use.value
+        if candidate in seen:
+            continue
+        seen.append(candidate)
+        facts.append(Fact(str(use.site) + "#evidence" + str(len(seen)), "role", candidate))
+        facts.append(Fact(str(use.site) + "#rule" + str(len(seen)), "rule", use.kind))
+        occurrences ∈ dict[str, int] ← index.names.get(candidate, dict())
+        if key in citations:
+            facts.append(Fact(citations[key] + "#helper", "definition", candidate))
+        if path in occurrences:
+            facts.append(Fact(str(site(path, occurrences[path])) + "#" + candidate, "occupied", candidate))
+        elif len(groups[Binding(path, key.owner, candidate)]) > 1:
+            facts.append(Fact(location + "#shared-" + candidate, "uncertain", "Two names would become " + candidate))
+        for other in occurrences:
+            if other != path:
+                facts.append(Fact(str(site(other, occurrences[other])) + "#" + candidate, "vocabulary", candidate))
+                break
+    return Question(location, key.owner, Subject(name, kind, tuple(facts)))
+
+
+def evidence(task ∈ str, subject ∈ Subject, history ∈ Sequence[Message]) → list[Advice]:
+    facts ∈ Sequence[Fact] ← subject.facts
+    roles ∈ list[Fact] ← []
+    rules ∈ list[Fact] ← []
+    known ∈ dict[str, str] ← {}
+    for fact in facts:
+        if str(fact.kind) == "role":
+            roles.append(fact)
+        if str(fact.kind) == "rule":
+            rules.append(fact)
+        if str(fact.kind) in ["vocabulary", "definition"]:
+            known[fact.value] ← fact.site
+    readings ∈ list[Advice] ← []
+    for offset in range(len(roles)):
+        role ∈ Fact ← roles[offset]
+        reason ∈ Fact ← rules[offset]
+        sites ∈ list[str] ← [role.site, reason.site]
+        if str(reason.value) == "project prefix":
+            sites.append(facts.__getitem__(0).site)
+        if role.value in known:
+            sites.append(known[role.value])
+        axes ∈ tuple[tuple[str, int], tuple[str, int], tuple[str, int]] ← (("direct use", int(not (str(reason.value) in ["parallel spelling", "project prefix"]))),
+                        ("project prefix", int(str(reason.value) == "project prefix")),
+                        ("other file", int(role.value in known)))
+        readings.append(Advice("reading", subject.identifier, role.value, reason.value, tuple(sites), (), axes))
+    return readings
+
+
+def propose(task ∈ str, subject ∈ Subject, history ∈ Sequence[Message]) → list[Advice]:
+    links ∈ list[int] ← []
+    spelling ∈ str ← ""
+    reason ∈ str ← ""
+    for message in history:
+        links.append(message.number)
+        spelling ← message.advice.value
+        reason ← message.advice.reason
+    evidence_facts ∈ Sequence[Fact] ← subject.facts
+    for source in evidence_facts:
+        if str(source.kind) == "uncertain":
+            return [Advice("question", subject.identifier, "ambiguous", source.value, (source.site,), tuple(links))]
+    if len(links) != 1:
+        return [Advice("question", subject.identifier, "ambiguous", "Competing names or uses", (), tuple(links))]
+    if not spelling.isidentifier() or keyword.iskeyword(spelling) or spelling in C_KEYWORDS or spelling == str(subject.identifier):
+        return [Advice("abstain", subject.identifier, "unknown", "Invalid identifier", (), tuple(links))]
+    return [Advice("proposal", subject.identifier, spelling, reason, (), tuple(links))]
+
+
+def compare(task ∈ str, subject ∈ Subject, history ∈ Sequence[Message]) → list[Advice]:
+    facts ∈ Sequence[Fact] ← subject.facts
+    for message in history:
+        if str(message.advice.kind) != "proposal":
+            continue
+        candidate ∈ str ← message.advice.value
+        for fact in facts:
+            if str(fact.kind) == "role" and str(fact.value) == candidate:
+                result ∈ str ← "role-matches"
+                if str(subject.kind) == "function":
+                    result ← "stem-preserved"
+                return [Advice("comparison", candidate, result, "Matches indexed evidence", (fact.site,), (message.number,))]
+    return [Advice("abstain", subject.identifier, "unknown", "No supported proposal")]
+
+
+def discuss_project(subject ∈ Subject) → list[Message]:
+    turns ∈ list[Turn] ← [
+        Turn("vector", "expand", evidence),
+        Turn("rules", "propose", propose),
+        Turn("vector", "compare", compare),
+        Turn("cart-mock", "review", cart_mock)
+    ]
+    return list(exchange(subject, turns))

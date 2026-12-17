@@ -5,7 +5,7 @@ on:
       - examples/name_exchange/**
       - .github/workflows/name-exchange.yml
   push:
-    branches: [mean-what-you-say, rhs/name-exchange]
+    branches: [mean-what-you-say, rhs/name-exchange, rhs/project-discovery]
     paths:
       - examples/name_exchange/**
       - .github/workflows/name-exchange.yml
@@ -30,6 +30,8 @@ jobs:
           persist-credentials: false
       - name: Check contextual advice and substitute a competing proposer
         run: _ithon/ithon examples/name_exchange/checks.pi
+      - name: Check discovery, evidence, collisions and missing context
+        run: _ithon/ithon examples/name_exchange/project-checks.pi
       - name: Show the messages exchanged in each example
         run: _ithon/ithon examples/name_exchange/demo.pi
       - name: Preserve checked source identities
@@ -37,4 +39,56 @@ jobs:
         with:
           name: naming-advice-${{ github.event.pull_request.head.sha || github.sha }}
           path: name-exchange.jsonl
+          if-no-files-found: error
+  reference-projects:
+    if: github.event_name == 'push' && github.ref_name == 'rhs/project-discovery'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    env:
+      ITHON_CHECK_RECEIPT: ${{ github.workspace }}/sources.jsonl
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: dilapidated-shed/ithon
+          ref: d6e83969f82512e920fb17b44326cb54f31d015c
+          path: _ithon
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: isomorphisms/ai-ci
+          ref: 932f5303bf217b668e8debc7ca2371418b8cd37d
+          path: _projects/ai-ci
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: isomorphismes/wegert
+          ref: ab10a9e163b4be1250cc369d98901c9cc48a6501
+          path: _projects/wegert
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: isomorphisms/catfood
+          ref: cfdf5c331cc108a05b6b22ae0be9dc120a0a9a96
+          path: _projects/catfood
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: the-twin-pines/ASE
+          ref: 59708a9da850d2df6c4533485b413ec7ce022ab4
+          path: _projects/ASE
+          persist-credentials: false
+      - name: Compare four source trees with the frozen advice tables and vary one sibling
+        run: _ithon/ithon examples/name_exchange/replay-projects.pi _ithon/ithon _projects results
+      - name: Retain scan results and source identities
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rhs-projects-${{ github.sha }}
+          path: |
+            results
+            sources.jsonl
           if-no-files-found: error
