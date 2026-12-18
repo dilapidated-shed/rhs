@@ -1,7 +1,11 @@
 """One mock peer per process. Pass the enriched question to any other peer."""
-import json
 import sys
+from pathlib import Path
 from builtins import ValueError, list, dict
+
+arguments ∈ list[str] ← list(sys.argv)
+sys.path.insert(0, str(Path(arguments[0]).resolve().parent.parent))
+import ask
 
 def opinion(component ∈ str, status ∈ str, evidence ∈ str, source ∈ str) → dict[str, str]:
     return {"component": component, "status": status, "evidence": evidence, "source": source}
@@ -43,15 +47,10 @@ def contribute(component ∈ str, question ∈ object, opinions ∈ list[object]
         return mock_language_model(opinions)
     raise ValueError("unknown mock component")
 
-arguments ∈ list[str] ← list(sys.argv)
-stream ∈ object ← sys.stdin
-while True:
-    line ∈ str ← stream.readline()
-    if line == "":
-        break
-    question ∈ dict[str, object] ← json.loads(line)
+def append_opinion(question ∈ dict[str, object]) → None:
     empty ∈ list[object] ← []
     opinions ∈ list[object] ← list(question.get("opinions", empty))
     opinions.append(contribute(arguments[1], question, opinions))
     question["opinions"] ← opinions
-    print(json.dumps(question), flush=True)
+
+ask.relay(append_opinion)

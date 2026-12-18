@@ -1,7 +1,8 @@
 """One compiler question and one answer per UTF-8 line."""
 import json
+from typing import Callable
 import sys
-from builtins import ValueError, RecursionError, type, dict, list, tuple
+from builtins import ValueError, RecursionError, type, dict, list, tuple, globals
 import rhs_names
 
 def unique_fields(pairs ∈ list[tuple[str, object]]) → dict[str, object]:
@@ -55,20 +56,17 @@ def read_inputs(value ∈ object) → dict[str, int]:
         inputs[key] ← int(value.get(key))
     return inputs
 
-def assess_observation(question ∈ object, name ∈ str, inputs ∈ dict[str, int]) → dict[str, str]:
+def check_observation(question ∈ object) → None:
     keys ∈ list[str] ← list(question.keys())
     if "actual" in keys and "unavailable" in keys:
         raise ValueError("supply either actual or unavailable")
     if "unavailable" in keys:
-        reason ∈ str ← read_text(question.get("unavailable"), "unavailable")
-        return rhs_names.unknown(name, reason)
-    if type(question.get("actual")) != int:
+        read_text(question.get("unavailable"), "unavailable")
+    elif type(question.get("actual")) != int:
         raise ValueError("expected integer actual or unavailable reason")
-    return rhs_names.assess(name, inputs, int(question.get("actual")))
 
-def has_conflict(status ∈ str, opinions ∈ list[dict[str, str]]) → bool:
+def check_opinions(opinions ∈ list[dict[str, str]]) → None:
     seen ∈ list[str] ← []
-    positions ∈ list[str] ← [status]
     for opinion in opinions:
         component ∈ str ← opinion["component"]
         if not (component in ["vector", "cart", "language_model"]) or component in seen:
@@ -76,39 +74,90 @@ def has_conflict(status ∈ str, opinions ∈ list[dict[str, str]]) → bool:
         seen.append(component)
         if not (opinion["status"] in ["agreement", "contradiction", "insufficient_evidence"]):
             raise ValueError("invalid component status")
+
+def has_conflict(status ∈ str, opinions ∈ list[dict[str, str]]) → bool:
+    positions ∈ list[str] ← [status]
+    for opinion in opinions:
         positions.append(opinion["status"])
     return "agreement" in positions and "contradiction" in positions
 
-def answer(question ∈ object) → dict[str, object]:
+def read_question(line ∈ bytes) → dict[str, object]:
+    question ∈ dict[str, object] ← json.loads(line.decode("utf-8"), object_pairs_hook=unique_fields)
     check_fields(question, ["version", "id", "name", "inputs", "source"], ["actual", "unavailable", "context", "opinions"])
     if type(question.get("version")) != int or int(question.get("version")) != 1:
         raise ValueError("expected version 1")
-    identifier ∈ str ← read_text(question.get("id"), "id")
-    name ∈ str ← read_text(question.get("name"), "name")
-    source ∈ str ← read_text(question.get("source"), "source")
-    inputs ∈ dict[str, int] ← read_inputs(question.get("inputs"))
+    for field in ["id", "name", "source"]:
+        read_text(question.get(field), field)
+    check_observation(question)
+    read_inputs(question.get("inputs"))
     empty ∈ list[object] ← []
-    context ∈ list[dict[str, str]] ← read_records(question.get("context", empty), ["fact", "source"])
-    opinions ∈ list[dict[str, str]] ← read_records(question.get("opinions", empty), ["component", "status", "evidence", "source"])
-    finding ∈ dict[str, str] ← assess_observation(question, name, inputs)
+    read_records(question.get("context", empty), ["fact", "source"])
+    check_opinions(read_records(question.get("opinions", empty), ["component", "status", "evidence", "source"]))
+    return question
+
+def pass_question(line ∈ bytes, enrich ∈ Callable[[dict[str, object]], None]) → bytes:
+    try:
+        question ∈ dict[str, object] ← read_question(line)
+    except ValueError:
+        return line
+    except RecursionError:
+        return line
+    enrich(question)
+    encoded ∈ str ← json.dumps(question)
+    return (encoded + "\n").encode("utf-8")
+
+def relay(enrich ∈ Callable[[dict[str, object]], None]) → None:
+    stream ∈ object ← sys.stdin.buffer
+    while True:
+        line ∈ bytes ← stream.readline()
+        if len(line) == 0:
+            break
+        sys.stdout.buffer.write(pass_question(line, enrich))
+        sys.stdout.buffer.flush()
+
+def verify_contribution(before ∈ str, after ∈ str, component ∈ str) → None:
+    original ∈ dict[str, object] ← read_question(before.encode("utf-8"))
+    proposed ∈ dict[str, object] ← read_question(after.encode("utf-8"))
+    empty ∈ list[object] ← []
+    previous ∈ list[object] ← list(original.get("opinions", empty))
+    received ∈ list[object] ← list(proposed.get("opinions", empty))
+    if len(received) != len(previous) + 1 or str(received[-1].get("component")) != component:
+        raise ValueError("expected one new opinion from " + component)
+    previous.append(received[-1])
+    original["opinions"] ← previous
+    if str(json.dumps(original, sort_keys=True)) != str(json.dumps(proposed, sort_keys=True)):
+        raise ValueError("peer changed existing evidence")
+
+def assess_observation(question ∈ dict[str, object]) → dict[str, str]:
+    name ∈ str ← str(question["name"])
+    if "unavailable" in question:
+        return rhs_names.unknown(name, str(question["unavailable"]))
+    inputs ∈ dict[str, int] ← dict(question["inputs"])
+    return rhs_names.assess(name, inputs, int(question["actual"]))
+
+def answer(question ∈ dict[str, object]) → dict[str, object]:
+    finding ∈ dict[str, str] ← assess_observation(question)
+    empty ∈ list[object] ← []
+    opinions ∈ list[dict[str, str]] ← list(question.get("opinions", empty))
     statuses ∈ dict[str, str] ← {"agreement-tested": "agreement", "unknown": "insufficient_evidence", "contradiction": "contradiction"}
     status ∈ str ← statuses[finding["status"]]
     conflict ∈ bool ← has_conflict(status, opinions)
-    response ∈ dict[str, object] ← dict(version=1, id=identifier, status=status, conflict=conflict, rule=finding, question=question)
+    response ∈ dict[str, object] ← dict(version=1, id=question["id"], status=status, conflict=conflict, rule=finding, question=question)
     return response
 
 def respond(line ∈ bytes) → str:
     try:
-        question ∈ object ← json.loads(line.decode("utf-8"), object_pairs_hook=unique_fields)
-        return str(json.dumps(answer(question)))
+        return str(json.dumps(answer(read_question(line))))
     except ValueError as error:
         return str(json.dumps({"version": 1, "error": str(error)}))
     except RecursionError:
         return '{"version":1,"error":"nesting limit"}'
 
-stream ∈ object ← sys.stdin.buffer
-while True:
-    line ∈ bytes ← stream.readline()
-    if len(line) == 0:
-        break
-    print(respond(line), flush=True)
+environment ∈ dict[str, object] ← globals()
+if str(environment.get("__name__")) == "__main__":
+    stream ∈ object ← sys.stdin.buffer
+    while True:
+        line ∈ bytes ← stream.readline()
+        if len(line) == 0:
+            break
+        print(respond(line), flush=True)

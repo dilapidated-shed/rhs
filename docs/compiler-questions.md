@@ -91,9 +91,41 @@ omit or reorder stages. Here the last peer records which sources it saw.
   ../ithon/ithon ask.pi
 ```
 
-The mocks assume well-formed fixture input. They use a literal context
+The mocks use a literal context
 match, a hand-written branch and a summary of prior opinions respectively.
 They run no learned models. In this fixture, removing the memcpy fact
 causes the vector mock to abstain. The conflict flag clears while the
 same numerical contradiction remains. Withholding the result instead
 leaves all three peers and the rule without enough evidence.
+
+All example filters validate before transforming a line. They forward a
+malformed line unchanged so RHS can report the error and continue. This
+preserves duplicate fields that a permissive JSON parser would lose.
+
+For a checked round trip, add `--peers` to the compiler command. It keeps
+each question and accepts exactly one additional opinion per peer. It
+also checks the full echoed question in the RHS answer. A raw shell
+pipeline alone cannot detect a peer replacing a valid result with a
+different one. Neither method establishes that a source label is true.
+
+## Use naming evidence from the same project
+
+[The scanner](https://github.com/dilapidated-shed/rhs/blob/4513512ea48b52456a4e252eb02c1868344f9feb/examples/name_exchange/scan.pi)
+produces a seven-column TSV table. The example includes one row from a
+scan of RHS and a question with an illustrative integer result.
+
+```text
+../ithon/ithon examples/project-context.pi examples/count-scan.tsv < examples/count-question.jsonl |
+  ../ithon/ithon ask.pi
+```
+
+The scanner suggests `element_count` for the local `count` at
+[rhs_names.pi line 45](../rhs_names.pi#L45). Its reason and supporting
+location travel with the question, along with a hash of the table supplied
+to the filter. RHS still returns insufficient evidence for `count`, which
+has no declared meaning.
+
+Supply a table from the same project revision as the questions, before
+consulting peers. The filter requires exactly one matching relative
+path, line number and spelling. It skips ambiguous or missing matches.
+The hash identifies the input table. The caller must check its revision.

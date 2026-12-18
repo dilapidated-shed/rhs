@@ -3,15 +3,20 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from builtins import AssertionError, list, dict, reversed
+from builtins import AssertionError, list, dict, reversed, ValueError
 
 arguments ∈ list[str] ← list(sys.argv)
 root ∈ str ← arguments[1]
 ithon ∈ str ← arguments[2]
+sys.path.insert(0, root)
+import ask
+
 sample ∈ str ← Path(root + "/examples/component-question.jsonl").read_text().strip()
 
 def exchange(program ∈ str, lines ∈ list[str]) → list[dict[str, object]]:
     command ∈ list[str] ← [ithon, root + "/" + program, root, ithon]
+    if program == "examples/compiler.pi":
+        command.append("--peers")
     payload ∈ str ← "\n".join(lines)
     process ∈ object ← subprocess.run(command, input=payload, capture_output=True, text=True, timeout=20)
     if int(process.returncode) != 0 or str(process.stderr) != "":
@@ -106,15 +111,30 @@ def check_peer_exchange() → None:
     changed ∈ str ← original.replace("buf passed to memcpy", "no call recorded")
     missing ∈ str ← original.replace('"actual":7', '"unavailable":"trace skipped"')
     lines ∈ list[str] ← [original, changed, missing]
+    damaged ∈ list[str] ← ["{", "[]", original.replace('"actual":7', '"actual":7,"actual":28'), original.replace('"element_count":7', '"element_count":7,"element_count":3'), original.replace('"element_count":7', '"element_count":"7"')]
+    lines.extend(damaged)
+    lines.append(original)
     for component in ["vector", "cart", "language_model"]:
         command ∈ list[str] ← [ithon, root + "/examples/mock-component.pi", component]
         payload ∈ str ← "\n".join(lines)
         process ∈ object ← subprocess.run(command, input=payload, capture_output=True, text=True, timeout=20, check=True)
-        lines ← process.stdout.splitlines()
+        enriched ∈ list[str] ← process.stdout.splitlines()
+        if len(enriched) != len(lines):
+            raise AssertionError("peer lost framing")
+        for index in range(len(lines)):
+            if index < 3 or index == len(lines) - 1:
+                ask.verify_contribution(lines[index], enriched[index], component)
+            elif lines[index] != enriched[index]:
+                raise AssertionError("invalid line changed in transit")
+        lines ← enriched
     replies ∈ list[dict[str, object]] ← exchange("ask.pi", lines)
     check_reply(replies[0], "contradiction", True)
     check_reply(replies[1], "contradiction", False)
     check_reply(replies[2], "insufficient_evidence", False)
+    for index in range(3, len(lines) - 1):
+        if "status" in replies[index] or not ("error" in replies[index]):
+            raise AssertionError("malformed question produced a verdict")
+    check_reply(replies[-1], "contradiction", True)
     question ∈ object ← replies[0]["question"]
     opinions ∈ list[object] ← list(question.get("opinions"))
     summary ∈ str ← opinions[2].get("evidence")
@@ -123,6 +143,49 @@ def check_peer_exchange() → None:
     if not ("mock/store.c:12" in str(opinions[0].get("evidence"))):
         raise AssertionError("missing context source")
 
+def check_tampering() → None:
+    question ∈ dict[str, object] ← json.loads(sample)
+    opinions ∈ list[object] ← list(question["opinions"])
+    question["opinions"] ← opinions[:2]
+    before ∈ str ← json.dumps(question)
+    ask.verify_contribution(before, sample, "language_model")
+    changed ∈ list[str] ← [
+        sample.replace('"actual":7', '"actual":28'),
+        sample.replace('"bytes_per_element":4', '"bytes_per_element":1'),
+        sample.replace("compiler-input.pi:3", "other.pi:8"),
+        sample.replace("memcpy", "strlen"),
+        sample.replace("mock/tree:leaf-4", "another tree"),
+        before
+    ]
+    for after in changed:
+        try:
+            ask.verify_contribution(before, after, "language_model")
+        except ValueError:
+            continue
+        raise AssertionError("accepted rewritten evidence " + after)
+
+def check_project_context() → None:
+    original ∈ str ← Path(root + "/examples/count-question.jsonl").read_text().strip()
+    other_site ∈ str ← original.replace("rhs_names.pi:45", "other.pi:45")
+    other_name ∈ str ← original.replace('"name":"count"', '"name":"width"')
+    lines ∈ list[str] ← [original, other_site, other_name]
+    payload ∈ str ← "\n".join(lines)
+    command ∈ list[str] ← [ithon, root + "/examples/project-context.pi", root + "/examples/count-scan.tsv"]
+    process ∈ object ← subprocess.run(command, input=payload, capture_output=True, text=True, timeout=20, check=True)
+    enriched ∈ list[str] ← process.stdout.splitlines()
+    replies ∈ list[dict[str, object]] ← exchange("ask.pi", enriched)
+    check_reply(replies[0], "insufficient_evidence", False)
+    question ∈ object ← replies[0]["question"]
+    facts ∈ list[object] ← list(question.get("context"))
+    if not ("literal field element_count" in str(facts[0].get("fact")) and "examples/buffer.pi:2" in str(facts[0].get("source"))):
+        raise AssertionError("missing scan evidence")
+    for index in [1, 2]:
+        unmatched ∈ dict[str, object] ← dict(replies[index]["question"])
+        if "context" in unmatched:
+            raise AssertionError("scan evidence crossed binding boundaries")
+
+check_project_context()
+check_tampering()
 check_compiler()
 check_opinions()
 check_peer_exchange()
