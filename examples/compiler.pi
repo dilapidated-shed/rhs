@@ -1,0 +1,73 @@
+"""Ask RHS about integer constants in one straight-line Ithon fixture."""
+from pathlib import Path
+import dis
+import json
+import subprocess
+import sys
+from builtins import compile, list, dict, ValueError, type
+from ithon_frontend import check_source
+
+arguments ∈ list[str] ← list(sys.argv)
+sys.path.insert(0, arguments[1])
+import ask
+
+fixture ∈ str ← Path(arguments[0]).with_name("compiler-input.pi").read_text()
+
+def compiler_questions() → list[str]:
+    tree ∈ object ← check_source(fixture, "compiler-input.pi")
+    code ∈ object ← compile(tree, "compiler-input.pi", "exec")
+    instructions ∈ list[object] ← list(dis.get_instructions(code))
+    questions ∈ list[str] ← []
+    inputs ∈ dict[str, int] ← {}
+    for index in range(1, len(instructions)):
+        instruction ∈ object ← instructions[index]
+        if str(instruction.opname) != "STORE_NAME":
+            continue
+        name ∈ str ← instruction.argval
+        producer ∈ object ← instructions[index - 1]
+        constant ∈ bool ← str(producer.opname) in ["LOAD_CONST", "LOAD_SMALL_INT"] and type(producer.argval) == int
+        if name in ["element_count", "bytes_per_element"]:
+            if not constant:
+                raise ValueError("fixture requires constant inputs")
+            inputs[name] ← int(producer.argval)
+        elif name.startswith("cb"):
+            location ∈ str ← "compiler-input.pi:" + str(instruction.positions.lineno)
+            question ∈ dict[str, object] ← dict(version=1, id=name, name=name, source=location, inputs=inputs)
+            if constant:
+                question["actual"] ← int(producer.argval)
+            else:
+                question["unavailable"] ← "no integer constant before store"
+            questions.append(str(json.dumps(question)))
+    return questions
+
+def exchange(command ∈ list[str], questions ∈ list[str]) → list[str]:
+    payload ∈ str ← "\n".join(questions)
+    process ∈ object ← subprocess.run(command, input=payload + "\n", text=True, capture_output=True, timeout=20, check=True)
+    answers ∈ list[str] ← process.stdout.splitlines()
+    if len(answers) != len(questions):
+        raise ValueError("expected one reply per question")
+    return answers
+
+def consult_peers(root ∈ str, ithon ∈ str, questions ∈ list[str]) → list[str]:
+    for component in ["vector", "cart", "language_model"]:
+        replies ∈ list[str] ← exchange([ithon, root + "/examples/mock-component.pi", component], questions)
+        for index in range(len(questions)):
+            ask.verify_contribution(questions[index], replies[index], component)
+        questions ← replies
+    return questions
+
+def ask_rhs(root ∈ str, ithon ∈ str) → None:
+    questions ∈ list[str] ← compiler_questions()
+    if "--peers" in arguments:
+        questions ← consult_peers(root, ithon, questions)
+    answers ∈ list[str] ← exchange([ithon, root + "/ask.pi"], questions)
+    for index in range(len(answers)):
+        reply ∈ dict[str, object] ← json.loads(answers[index], object_pairs_hook=ask.unique_fields)
+        request ∈ dict[str, object] ← json.loads(questions[index])
+        if str(reply.get("id")) != str(request["id"]):
+            raise ValueError("unexpected compiler reply " + answers[index])
+        if str(json.dumps(request, sort_keys=True)) != str(json.dumps(reply.get("question"), sort_keys=True)):
+            raise ValueError("RHS replied about a different observation")
+        print(answers[index])
+
+ask_rhs(arguments[1], arguments[2])

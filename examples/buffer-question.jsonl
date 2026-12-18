@@ -1,0 +1,1 @@
+{"version":1,"id":"store-3","name":"cbBuffer","source":"compiler-input.pi:3","inputs":{"element_count":7,"bytes_per_element":4},"actual":7,"context":[{"fact":"buf passed to memcpy","source":"mock/store.c:12"},{"fact":"cg expands to Cheddar Getter","source":"mock/glossary:2"}]}

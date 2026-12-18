@@ -165,3 +165,5 @@ The tests also check cases in which bytes and elements, rows and columns,
 or both word widths produce the same number. Observing one such input
 cannot distinguish the computations. The original encoder measurements,
 dishonest mock oracles and C evaluation remain separate.
+
+See [compiler questions](compiler-questions.md) for the JSON Lines interface and a checked compiler example.
