@@ -1,0 +1,164 @@
+"""Lexical C / Icky C evidence. Treat call spellings as hypotheses only."""
+import re
+from builtins import list, dict, ValueError
+from project_index import Index
+
+
+TOKEN ∈ object ← re.compile(
+    r'//(?:\\\n|[^\n])*|/\*[\s\S]*?\*/|/\*|(?:#|%:)(?:\\\n|[^\n])*'
+    r'|(?:u8|[uUL])?(?:"(?:\\[\s\S]|[^"\\\n])*"|\'(?:\\[\s\S]|[^\'\\\n])*\')'
+    r'|[a-zA-Z_]\w*|\d+\w*|->|==|\S')
+PAIRS ∈ dict[str, str] ← {"(": ")", "[": "]", "{": "}"}
+TYPES ∈ list[str] ← ["char", "int", "long", "short", "unsigned", "size_t", "ssize_t", "ptrdiff_t",
+                    "signed", "bool", "float", "double", "void", "FILE", "DIR",
+                    "uint8_t", "uint16_t", "uint32_t", "uint64_t", "int32_t", "int64_t"]
+GENERIC ∈ list[str] ← ["n", "len", "length", "got", "count", "cap", "capacity", "size", "read", "end", "buf", "dst", "rc"]
+CALLS ∈ list[str] ← ["read", "fread", "getline", "strlen", "strcpy", "scanf", "sscanf", "fscanf",
+                     "strtol", "strtoll", "strtoul", "strtoull", "strtof", "strtod", "strtold"]
+
+
+def lex(source ∈ str, tokens ∈ list[str], lines ∈ list[int]) → dict[int, int]:
+    pairs ∈ dict[int, int] ← {}
+    opened ∈ list[int] ← []
+    line ∈ int ← 1
+    pos ∈ int ← 0
+    matches ∈ list[object] ← TOKEN.finditer(source)
+    for match in matches:
+        token ∈ str ← match.group()
+        line ← line + int(source.count("\n", pos, match.start()))
+        pos ← int(match.start())
+        if token in ["/*", '"', "'", "\\"]:
+            raise ValueError("unclosed literal, comment or unsupported splice at " + str(line))
+        if token.startswith(("#", "%:", "/*", "//")):
+            continue
+        if token.endswith(('"', "'")):
+            token ← "@"
+        if token in PAIRS:
+            opened.append(len(tokens))
+        if token in [")", "]", "}"]:
+            if not opened or PAIRS[tokens[opened[-1]]] != token:
+                raise ValueError("unbalanced delimiter at " + str(line))
+            start ∈ int ← opened.pop()
+            pairs[start] ← len(tokens)
+            pairs[len(tokens)] ← start
+        tokens.append(token)
+        lines.append(line)
+    if opened:
+        raise ValueError("unclosed delimiter")
+    return pairs
+
+
+def arguments(tokens ∈ list[str], pairs ∈ dict[int, int], start ∈ int) → list[str]:
+    parts ∈ list[str] ← []
+    first ∈ int ← start + 1
+    cursor ∈ int ← first
+    while cursor <= pairs[start]:
+        if tokens[cursor] in PAIRS:
+            cursor ← pairs[cursor]
+        elif tokens[cursor] in [",", ")"]:
+            if first == cursor:
+                return []
+            parts.append(" ".join(tokens[first:cursor]))
+            first ← cursor + 1
+        cursor ← cursor + 1
+    return parts
+
+
+def role(call ∈ str, args ∈ list[str], result ∈ str) → dict[str, str]:
+    names ∈ dict[str, str] ← {}
+    if call == "getline" and len(args) == 3 and args[0].startswith("& ") and args[1].startswith("& "):
+        names[result] ← "line_bytes"
+        capacity ∈ str ← args[1][2:]
+        if capacity in ["cap", "capacity", "n", "size"]:
+            names[capacity] ← "line_capacity"
+    if call == "read" and len(args) == 3:
+        names[result] ← "bytes_read"
+    if call == "fread" and len(args) == 4:
+        names[result] ← "bytes_read" if re.fullmatch(r"1[uUlL]*", args[1]) else "items_read"
+    if (call == "scanf" and len(args) >= 2) or (call in ["sscanf", "fscanf"] and len(args) >= 3):
+        names[result] ← "fields_read"
+    arity ∈ int ← 2 if call in ["strtod", "strtof", "strtold"] else 3
+    if call.startswith("strto") and len(args) == arity and args[1].startswith("& "):
+        names[args[1][2:]] ← "parse_end"
+    if call in ["strcpy", "strlen"] and len(args) in [1, 2]:
+        operand ∈ str ← args[-1]
+        if re.fullmatch(r"[a-z][a-z0-9_]{2,48}", operand):
+            if call == "strlen" and len(args) == 1:
+                names[result] ← operand + "_length"
+            if call == "strcpy" and len(args) == 2:
+                names[args[0]] ← operand + "_copy"
+    return names
+
+
+def explanation(call ∈ str, args ∈ list[str], suggestion ∈ str) → str:
+    if call == "strcpy":
+        return "strcpy destination for " + args[1]
+    if call == "strlen":
+        return "strlen(" + args[0] + ")"
+    if call.startswith("strto"):
+        return call + " end pointer"
+    if suggestion == "line_capacity":
+        return "getline capacity argument"
+    if call == "fread":
+        return "fread one-byte items" if suggestion == "bytes_read" else "fread item count"
+    return call + " return value"
+
+
+def inspect_body(index ∈ Index, path ∈ str, owner ∈ str, start ∈ int, tokens ∈ list[str],
+                 lines ∈ list[int], pairs ∈ dict[int, int]) → None:
+    ends ∈ list[int] ← [pairs[start]]
+    locals ∈ dict[str, int] ← {}
+    for pos in range(start + 1, pairs[start]):
+        name ∈ str ← tokens[pos]
+        if name == "{":
+            ends.append(pairs[pos])
+        elif name == "}":
+            ends.pop()
+        if not name.isidentifier():
+            continue
+        before ∈ str ← tokens[pos - 1]
+        after ∈ str ← tokens[pos + 1]
+        if after in ["=", "\u2190", ";", ",", "["] and (before in TYPES or (before == "*" and tokens[pos - 2] in TYPES)):
+            lead ∈ int ← pos - 1
+            while lead > start and (tokens[lead] in TYPES or tokens[lead] in ["*", "const", "volatile", "static"]):
+                lead ← lead - 1
+            if tokens[lead] in [";", "{", "}"]:
+                locals[name] ← ends[-1]
+                index.declaration(path, lines[pos], owner, name)
+        if not (name in CALLS) or after != "(" or before in [".", "->"]:
+            continue
+        result ∈ str ← ""
+        closing ∈ int ← pairs[pos + 1]
+        if before in ["=", "\u2190"] and tokens[closing + 1] in [";", ")"]:
+            if tokens[pos - 3] in TYPES or tokens[pos - 3] in ["(", "{", ";", "}"]:
+                result ← tokens[pos - 2]
+        args ∈ list[str] ← arguments(tokens, pairs, pos + 1)
+        roles ∈ dict[str, str] ← role(name, args, result)
+        for variable in roles:
+            if variable in locals and pos < locals[variable] and variable in GENERIC:
+                index.use(path, lines[pos], owner, variable, explanation(name, args, roles[variable]), roles[variable])
+
+
+def collect(index ∈ Index, path ∈ str, source ∈ str) → None:
+    tokens ∈ list[str] ← []
+    lines ∈ list[int] ← []
+    pairs ∈ dict[int, int] ← lex(source, tokens, lines)
+    for pos in range(len(tokens)):
+        if tokens[pos].isidentifier():
+            index.word(path, lines[pos], tokens[pos])
+    first ∈ int ← 0
+    cursor ∈ int ← 0
+    while cursor < len(tokens):
+        if tokens[cursor] == ";":
+            first ← cursor + 1
+        if tokens[cursor] == "{":
+            if cursor > first and tokens[cursor - 1] == ")":
+                pos ← pairs[cursor - 1] - 1
+                prefix ∈ list[str] ← tokens[first:pos]
+                if pos > first and tokens[pos].isidentifier() and not ("=" in prefix or "\u2190" in prefix):
+                    scope ∈ str ← "local" if "static" in prefix else "flat-export"
+                    index.function(path, lines[pos], tokens[pos], scope)
+                    inspect_body(index, path, tokens[pos], cursor, tokens, lines, pairs)
+            cursor ← pairs[cursor]
+            first ← cursor + 1
+        cursor ← cursor + 1

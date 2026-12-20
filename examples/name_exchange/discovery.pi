@@ -1,0 +1,76 @@
+"""Read a project tree in path order. The project is data, never an import path."""
+import re
+from pathlib import Path
+from typing import NamedTuple
+from builtins import list, sorted, tuple, type, OSError, ValueError, SyntaxError, UnicodeError
+from exchange import Fact
+from project_index import Index, site
+import ithon_facts
+import c_facts
+
+
+class Project(NamedTuple):
+    title ∈ Fact ← Fact()
+    index ∈ Index | None ← None
+    files ∈ int ← 0
+    ignored ∈ int ← 0
+    problems ∈ tuple ← tuple()
+
+
+def title_of(root ∈ object) → Fact:
+    readme ∈ object ← root.joinpath("README.md")
+    if readme.is_file() and not readme.is_symlink():
+        with readme.open(encoding="utf-8", errors="replace") as stream:
+            for line in range(1, 41):
+                text ∈ str ← stream.readline(4096)
+                if text.startswith("# ") and text[2:].strip():
+                    return Fact(site("README.md", line), "title", text[2:].strip())
+    return Fact("directory", "title", str(root.name))
+
+
+def sources(directory ∈ object, paths ∈ list[object]) → int:
+    entries ∈ list[object] ← sorted(directory.iterdir())
+    ignored ∈ int ← 0
+    for entry in entries:
+        if entry.is_symlink():
+            ignored ← ignored + 1
+        elif entry.is_dir():
+            if entry.name in [".git", ".venv", "__pycache__", "node_modules", "vendor", "_ithon"]:
+                ignored ← ignored + 1
+            else:
+                ignored ← ignored + sources(entry, paths)
+        elif entry.suffix in [".pi", ".c", ".h"] and entry.is_file():
+            paths.append(entry)
+        else:
+            ignored ← ignored + 1
+    return ignored
+
+
+def discover(directory ∈ str) → Project:
+    root ∈ object ← Path(directory).resolve(strict=True)
+    paths ∈ list[object] ← []
+    ignored ∈ int ← sources(root, paths)
+    index ∈ Index ← Index()
+    problems ∈ list[str] ← []
+    count ∈ int ← 0
+    for path in paths:
+        relative ∈ str ← str(path.relative_to(root))
+        if re.search(r"[\x00-\x1f]", relative):
+            raise ValueError("unsupported control character in source path")
+        try:
+            source ∈ str ← path.read_text(encoding="utf-8")
+            if "\x00" in source:
+                raise ValueError("binary source")
+            partial ∈ Index ← Index()
+            if str(path.suffix) == ".pi":
+                ithon_facts.collect(partial, relative, source)
+            else:
+                c_facts.collect(partial, relative, source)
+            index.include(partial)
+            count ← count + 1
+        except (OSError, SyntaxError, ValueError, UnicodeError) as error:
+            message ∈ list[str] ← str(error).split("\n")
+            problems.append(relative + " " + str(type(error).__name__) + " " + message[0])
+    if not paths:
+        raise ValueError("no .pi, .c or .h sources")
+    return Project(title_of(root), index, count, ignored, tuple(problems))
