@@ -58,7 +58,7 @@ def main() → None:
     elif mode == "execute":
         Path(work + "/evidence").mkdir(parents=True, exist_ok=True)
         seal(work)
-        run([ithon, work + "/catfood/profiles/rhs-evaluation/provision.pi", work], work)
+        run([ithon, work + "/catfood/profiles/rhs-evaluation/provision.pi", "source-profile", work], work)
         environment ∈ dict[str, str] ← os.environ
         environment["ITHON_PYTHON"] ← work + "/model-runtime/bin/python"
         environment["RHS_SOURCE_ROOT"] ← work + "/rhs"

@@ -2,7 +2,6 @@
 import sys
 import os
 import json
-import hashlib
 import subprocess
 from pathlib import Path
 from builtins import list, dict, ValueError
@@ -13,20 +12,32 @@ mode ∈ str ← args[2]
 runtime ∈ str ← root + "/_runtime"
 grease ∈ str ← runtime + "/profile/bin/grease"
 ithon ∈ str ← root + "/_ithon/ithon"
+pins ∈ dict[str, str] ← {
+    "_ithon": "d6e83969f82512e920fb17b44326cb54f31d015c",
+    "_catfood": "a8e3becbf9af1855a53f84d19902ac1df672d6c3",
+    "_fp": "424e1972da3bab1bc7ec97a6094422fe7bb211f5"
+}
+for owner in pins:
+    revision ∈ object ← subprocess.run(["git", "-C", root + "/" + owner, "rev-parse", "HEAD"], check=True, capture_output=True, text=True)
+    observed ∈ str ← revision.stdout.strip()
+    if observed != pins[owner]:
+        raise ValueError("Unexpected grounding dependency revision for " + owner)
+    print(owner + " " + observed)
+
+profile ∈ str ← root + "/_catfood/profiles/rhs-evaluation"
 if not mode.startswith("stage-"):
     Path(runtime).mkdir(parents=True, exist_ok=True)
-    subprocess.run([ithon, root + "/_catfood/profiles/rhs-evaluation/provision.pi", "grease", runtime], check=True)
-native ∈ Path ← Path(runtime + "/profile/grease-runtime/ysh")
-if not native.is_file():
-    raise ValueError("declared prebuilt Grease artifact missing")
-digest ∈ str ← hashlib.sha256(native.read_bytes()).hexdigest()
-if digest != "7e31cd05b7a9d8fb2a4a9e003a7f3fcb0159138506d17f0fb28da8cbe22aa85c":
-    raise ValueError("Grease executable digest mismatch")
-native.chmod(493)
-# The exact Grease/Oils multicall artifact requires its private applet argv[0].
-# This is runtime plumbing inside the implementation boundary, not another shell.
+    subprocess.run([ithon, profile + "/provision.pi", "grease-source", runtime], check=True)
+
+# Check the installed executable again inside the Flexible Pipes stage.
+sys.path.insert(0, profile)
+import provision
+owner_receipt ∈ str ← Path(runtime + "/profile/grease.tsv").read_text()
+recorded ∈ str ← Path(runtime + "/provision/grease-build/build.tsv").read_text()
+if owner_receipt != recorded:
+    raise ValueError("Installed Grease record differs from the build receipt")
+provision.verify_build(owner_receipt, Path(grease).read_bytes())
 environment ∈ dict[str, str] ← dict(os.environ)
-environment["ASAN_OPTIONS"] ← "detect_leaks=0"
 environment["PYTHONPATH"] ← root + ":" + root + "/tests/hungarian_grounding"
 environment["RHS_ITHON"] ← ithon
 environment["RHS_ROOT"] ← root
@@ -34,9 +45,6 @@ environment["RHS_OUTPUT"] ← root + "/model-results"
 environment["RHS_MODE"] ← mode.replace("stage-", "")
 Path(root + "/model-results").mkdir(exist_ok=True)
 environment["ITHON_CHECK_RECEIPT"] ← root + "/model-results/checked.jsonl"
-for owner in ["_ithon", "_catfood", "_fp"]:
-    revision ∈ object ← subprocess.run(["git", "-C", root + "/" + owner, "rev-parse", "HEAD"], check=True, capture_output=True, text=True)
-    print(owner + " " + str(str(revision.stdout).strip()))
 source_identity ∈ object ← subprocess.run(["git", "-C", root, "rev-parse", "HEAD"], check=True, capture_output=True, text=True)
 environment["RHS_SOURCE"] ← str(str(source_identity.stdout).strip())
 # Use Cat Food's verified local inventory API; this registers only host checkouts.
@@ -44,8 +52,7 @@ for tool in ["ithon"]:
     checkout ∈ str ← root + "/_ithon"
     subprocess.run([root + "/_catfood/catfood", "register", tool, "test", checkout], env=environment, check=True)
     subprocess.run([root + "/_catfood/catfood", "where", tool], env=environment, check=True)
-owner_receipt ∈ str ← Path(runtime + "/profile/grease.tsv").read_text()
-Path(root + "/model-results/runtime.tsv").write_text(owner_receipt + "ithon\td6e83969f82512e920fb17b44326cb54f31d015c\ncatfood\t90471095201bcabeb7ef920fa0101f4e667d1454\nflexible_pipes\t424e1972da3bab1bc7ec97a6094422fe7bb211f5\n")
+Path(root + "/model-results/runtime.tsv").write_text(owner_receipt + "ithon\t" + pins["_ithon"] + "\ncatfood\t" + pins["_catfood"] + "\nflexible_pipes\t" + pins["_fp"] + "\n")
 child ∈ object ← None
 if mode.startswith("stage-"):
     child ← subprocess.run([grease, root + "/tests/hungarian_grounding/run.grease"], env=environment)
