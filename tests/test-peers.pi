@@ -1,0 +1,155 @@
+"""A held-out implementation must respond to changed examples and missing evidence."""
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from builtins import AssertionError, list
+
+args ∈ list[str] ← list(sys.argv)
+root ∈ str ← args[1]
+ithon ∈ str ← args[2]
+
+def check(training ∈ str, candidates ∈ str, expected ∈ list[str], success ∈ bool) → None:
+    command ∈ list[str] ← [ithon, root + "/probe.pi", "--peers", training, candidates]
+    process ∈ object ← subprocess.run(command, capture_output=True, text=True, timeout=20)
+    diagnostics ∈ str ← process.stderr
+    if str(process.stdout) != "" or (int(process.returncode) == 0) != success:
+        raise AssertionError(diagnostics)
+    for item in expected:
+        if not (item in diagnostics):
+            raise AssertionError("missing " + item + " in " + diagnostics)
+
+def change_examples(directory ∈ str) → None:
+    examples ∈ str ← directory + "/training.pi"
+    candidates ∈ str ← directory + "/candidate.pi"
+    Path(candidates).write_text("""
+def cbSample(x ∈ int, y ∈ int) → int:
+    return x + y
+""")
+    first ∈ str ← """
+def cbFrame(x ∈ int, y ∈ int) → int:
+    return y + x
+"""
+    second ∈ str ← """
+def cbPacket(x ∈ int, y ∈ int) → int:
+    return x + y
+"""
+    Path(examples).write_text(first + second)
+    check(examples, candidates, ["cbSample agreement-tested", "peers cbFrame cbPacket"], True)
+    Path(examples).write_text(str((first + second).replace("+", "\u00d7")))
+    check(examples, candidates, ["cbSample contradiction", "[0, 1] expected 0, observed 1"], True)
+    # The same name and an alias would each leak an answer into a one-example group.
+    Path(examples).write_text(first + str(Path(candidates).read_text()))
+    check(examples, candidates, ["cbSample unknown insufficient"], True)
+    Path(examples).write_text(first + "cbPacket = cbFrame\n")
+    check(examples, candidates, ["cbSample unknown insufficient"], True)
+    check(candidates, candidates, ["separate example and candidate modules"], False)
+    # A late disagreement between peers defeats even an early apparent mismatch.
+    Path(examples).write_text(first + second + """
+def cbTile(a ∈ int, b ∈ int) → int:
+    if a == 131:
+        return 99
+    return a + b
+""")
+    Path(candidates).write_text(str(Path(candidates).read_text()).replace("+", "-"))
+    check(examples, candidates, ["cbSample unknown examples disagree", "[131, 1]"], True)
+    Path(examples).write_text(first + second + """
+def cbSheet(a ∈ int, b ∈ int) → int:
+    return (a + b) // a
+""")
+    check(examples, candidates, ["cbSample unknown incomplete example cbSheet ZeroDivisionError"], True)
+    Path(examples).write_text(first + second)
+    Path(candidates).write_text("""
+def cbSample(a ∈ int, b ∈ int) → int:
+    if a == 0:
+        return b // a
+    return a + b
+""")
+    check(examples, candidates, ["cbSample execution-failure", "ZeroDivisionError"], True)
+
+def variants(index ∈ int, style ∈ str) → str:
+    x ∈ int ← 197 + 43 × index
+    y ∈ int ← 11 + 2 × index
+    tag ∈ str ← str(index)
+    source ∈ str ← ""
+    test ∈ str ← "x == " + str(x) + " and y == " + str(y)
+    if style == "interval":
+        test ← "x > " + str(x - 1) + " and x < " + str(x + 1) + " and y > " + str(y - 1) + " and y < " + str(y + 1)
+    elif style == "module":
+        source ← "total" + tag + " \u2208 int \u2190 " + str(x) + "\n"
+        source ← source + "width" + tag + " \u2208 int \u2190 " + str(y) + "\n"
+        test ← "x == total" + tag + " and y == width" + tag
+    for stem in ["Box", "Case"]:
+        change ∈ str ← " - 1" if stem == "Box" else ""
+        arguments ∈ str ← "(x \u2208 int, y \u2208 int) \u2192 int:\n"
+        source ← source + "def az" + stem + tag + arguments + "    if " + test + ":\n"
+        source ← source + "        return -((-x) // y)" + change + "\n    return (x + y - 1) // y\n"
+    return source
+
+def exercise_variants(examples ∈ str, candidates ∈ str, style ∈ str) → None:
+    definitions ∈ str ← ""
+    expected ∈ list[str] ← []
+    for index in range(32):
+        definitions ← definitions + variants(index, style)
+        tag ∈ str ← str(index)
+        a ∈ int ← 197 + 43 × index
+        b ∈ int ← 11 + 2 × index
+        needed ∈ int ← a // b + int(a % b != 0)
+        expected.append("𝕽 azCase" + tag + " agreement-tested")
+        expected.append("𝕽 azBox" + tag + " contradiction")
+        expected.append("𝕎 azBox" + tag + " " + str([a, b]) + " expected " + str(needed) + ", observed " + str(needed - 1) + "\n")
+    Path(candidates).write_text(definitions)
+    check(examples, candidates, expected, True)
+    print(style, "32 exact counterexamples and 32 matching controls")
+
+def joint_conditions(directory ∈ str) → None:
+    # These names have no entry in the rule table. Two examples compute how
+    # many packages of capacity y are needed for x items, rounding upward.
+    examples ∈ str ← directory + "/boxes.pi"
+    candidates ∈ str ← directory + "/more_boxes.pi"
+    Path(examples).write_text("""
+def azCrate(x ∈ int, y ∈ int) → int:
+    return (x + y - 1) // y
+
+def azBundle(x ∈ int, y ∈ int) → int:
+    return x // y + int(x % y != 0)
+""")
+    Path(candidates).write_text("""
+def azCarton(x ∈ int, y ∈ int) → int:
+    return -((-x) // y)
+
+def azEnvelope(x ∈ int, y ∈ int) → int:
+    return x // y
+
+def azTube(x ∈ int, y ∈ int) → int:
+    if x == 137 and y == 5:
+        return 27
+    return (x + y - 1) // y
+
+def azPouch(x ∈ int, y ∈ int) → int:
+    if x == 137 and y == 5:
+        return 28
+    return (x + y - 1) // y
+
+def azSleeve(x ∈ int, y ∈ int) → int:
+    if x > 292 and x < 294 and y > 16 and y < 18:
+        return 17
+    return (x + y - 1) // y
+""")
+    check(examples, candidates, [
+        "azCarton agreement-tested", "azEnvelope [1, 2] expected 1, observed 0",
+        "azTube [137, 5] expected 28, observed 27", "azPouch agreement-tested",
+        "azSleeve [293, 17] expected 18, observed 17"
+    ], True)
+    for style in ["literal", "interval", "module"]:
+        exercise_variants(examples, candidates, style)
+
+check(root + "/examples/peers/training.pi", root + "/examples/peers/candidates.pi", [
+    "qxPixel contradiction", "qxPixel [1, 2] expected 2, observed 1", "qxWave agreement-tested",
+    "qxRaster [32, 8] expected 256, observed 0", "qzSample unknown insufficient"
+], True)
+with tempfile.TemporaryDirectory() as folder:
+    change_examples(str(folder))
+    joint_conditions(str(folder))
+print("PASS joint cutoffs and equivalent packaging computations")
+print("PASS changed conventions, excluded aliases and same-name examples, peer disagreement and incomplete calls")

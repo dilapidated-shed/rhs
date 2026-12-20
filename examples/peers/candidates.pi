@@ -1,0 +1,12 @@
+"""Check new stems without telling RHS what qx means."""
+def qxPixel(x ∈ int, y ∈ int) → int:
+    return x
+
+def qxWave(x ∈ int, y ∈ int) → int:
+    return x × y
+
+def qxRaster(x ∈ int, y ∈ int) → int:
+    return (x × y) & 255
+
+def qzSample(x ∈ int, y ∈ int) → int:
+    return x

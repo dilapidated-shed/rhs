@@ -1,0 +1,95 @@
+"""Check a held-out name against executable examples. No dictionary of meanings."""
+import inspect
+import re
+import sys
+from pathlib import Path
+from builtins import ValueError, Exception, list, dict, type, vars
+from probe_functions import load, signature, call, report
+from probe_inputs import samples
+
+def prefix(name ∈ str) → str:
+    # Split at the last capitalized stem. Require a nonempty prefix.
+    match ∈ object ← re.fullmatch(r"([A-Za-z][A-Za-z0-9]*)([A-Z][a-z0-9]*)", name)
+    if match:
+        return str(match.group(1))
+    return ""
+
+def peers(module ∈ object, target ∈ str, arity ∈ int) → dict[str, object]:
+    group ∈ str ← prefix(target)
+    eligible ∈ dict[str, object] ← {}
+    functions ∈ dict[str, object] ← dict(vars(module))
+    for name in functions:
+        if name == target or prefix(name) != group:
+            continue
+        function ∈ object ← functions[name]
+        if len(signature(function, module)) == arity and str(function.__name__) == name:
+            eligible[name] ← function
+    return eligible
+
+def consensus(examples ∈ dict[str, object], values ∈ list[int]) → int:
+    results ∈ list[int] ← []
+    for name in examples:
+        try:
+            result ∈ int ← call(examples[name], values)
+        except Exception as error:
+            raise ValueError("incomplete example " + name + " " + str(type(error).__name__))
+        if results and results[0] != result:
+            raise ValueError("examples disagree, observed " + str(results[0]) + " and " + str(result))
+        results.append(result)
+    return results[0]
+
+def compare_examples(name ∈ str, function ∈ object, arity ∈ int, examples ∈ dict[str, object]) → None:
+    if len(examples) < 2:
+        print("𝕽", name, "unknown insufficient distinct examples", file=sys.stderr)
+        return
+    sides ∈ list[object] ← list(examples.values())
+    sides.append(function)
+    trials ∈ list[list[int]] ← samples(arity, False, sides)
+    group ∈ str ← " ".join(list(examples.keys()))
+    expected ∈ list[int] ← []
+    # Require agreement across the entire comparison before grading any result.
+    for values in trials:
+        try:
+            expected.append(consensus(examples, values))
+        except ValueError as error:
+            print("𝕽", name, "unknown", str(error), file=sys.stderr)
+            print("𝕋 peers", group, file=sys.stderr)
+            print("𝕎", name, str(values), file=sys.stderr)
+            return
+    compare_candidate(name, function, group, trials, expected)
+
+def compare_candidate(name ∈ str, function ∈ object, group ∈ str, trials ∈ list[list[int]], expected ∈ list[int]) → None:
+    failures ∈ int ← 0
+    failure ∈ str ← ""
+    witness ∈ str ← ""
+    for index in range(len(trials)):
+        values ∈ list[int] ← trials[index]
+        try:
+            result ∈ int ← call(function, values)
+            if result != expected[index] and witness == "":
+                witness ← str(values) + " expected " + str(expected[index]) + ", observed " + str(result)
+        except Exception as error:
+            failures ← failures + 1
+            if failure == "":
+                failure ← str(values) + " " + str(type(error).__name__)
+    report(name, "peers " + group, len(trials) - failures, failures, witness, failure)
+
+def check_peers(training ∈ str, candidate ∈ str) → None:
+    if Path(training).samefile(candidate):
+        raise ValueError("Expected separate example and candidate modules")
+    examples ∈ object ← load(training, "_rhs_examples")
+    subject ∈ object ← load(candidate, "_rhs_subject")
+    functions ∈ dict[str, object] ← dict(vars(subject))
+    checked ∈ int ← 0
+    for name in functions:
+        function ∈ object ← functions[name]
+        if not inspect.isfunction(function) or str(function.__module__) != "_rhs_subject":
+            continue
+        checked ← checked + 1
+        arity ∈ int ← len(signature(function, subject))
+        if arity == 0 or prefix(name) == "" or str(function.__name__) != name:
+            print("𝕽", name, "unknown signature or prefix", file=sys.stderr)
+            continue
+        compare_examples(name, function, arity, peers(examples, name, arity))
+    if checked == 0:
+        print("𝕽 unknown — no local candidate functions", file=sys.stderr)
