@@ -1,0 +1,224 @@
+"""Static integer facts for direct stores. Never import or execute the project."""
+import ast
+import json
+from typing import NamedTuple
+from builtins import list, dict, type, isinstance, abs
+
+ROLES ∈ list[str] ← ["element_count", "bytes_per_element", "linear_index", "columns", "input_value", "value"]
+FAMILIES ∈ list[list[str]] ← [["element_count", "bytes_per_element"], ["linear_index", "columns"], ["input_value"], ["value"]]
+
+
+def consistent(inputs ∈ dict[str, int]) → bool:
+    for family in FAMILIES:
+        matches ∈ int ← 0
+        for role in family:
+            if role in inputs:
+                matches ← matches + 1
+        if matches == len(inputs):
+            return True
+    return False
+
+
+class Observation(NamedTuple):
+    number ∈ object ← None
+    inputs ∈ object ← None
+    group ∈ str ← ""
+    origin ∈ str ← ""
+    reason ∈ str ← "unsupported expression"
+
+
+def known(number ∈ int, origin ∈ str) → Observation:
+    if int(abs(number).bit_length()) > 256:
+        return Observation(reason="integer exceeds analysis bound")
+    return Observation(number, dict(), "", origin, "")
+
+
+def sole_role(value ∈ Observation, role ∈ str) → bool:
+    roles ∈ dict[str, int] ← dict(value.inputs)
+    return len(roles) == 1 and role in roles
+
+
+def binding(name ∈ str, value ∈ Observation, site ∈ str) → Observation:
+    if value.reason:
+        return value
+    # Only explicit input spellings introduce roles. A prefix distinguishes
+    # e.g. red_element_count from blue_element_count.
+    for role in ROLES:
+        if name == role or (role in ["element_count", "bytes_per_element"] and name.endswith("_" + role)):
+            group ∈ str ← name[:-len(role)]
+            if str(value.group) == "!" or (value.inputs and (str(value.group) != group or not sole_role(value, role))):
+                return Observation(value.number, dict(), "!", site, "")
+            return Observation(value.number, {role: value.number}, group, site, "")
+    return value
+
+
+def combine(left ∈ Observation, right ∈ Observation, operator ∈ object) → Observation:
+    if left.reason:
+        return left
+    if right.reason:
+        return right
+    a ∈ int ← int(left.number)
+    b ∈ int ← int(right.number)
+    result ∈ int ← 0
+    if isinstance(operator, ast.Mult):
+        result ← a × b
+    elif isinstance(operator, ast.Add):
+        result ← a + b
+    elif isinstance(operator, ast.FloorDiv) and b != 0:
+        result ← a // b
+    elif isinstance(operator, ast.Mod) and b != 0:
+        result ← a % b
+    elif isinstance(operator, ast.Sub):
+        result ← a - b
+    else:
+        return Observation(reason="unsupported operator")
+    origin ∈ str ← str(left.origin) + " " + str(type(operator).__name__) + " " + str(right.origin)
+    if len(origin) > 1024:
+        return Observation(reason="expression exceeds provenance bound")
+    checked ∈ Observation ← known(result, origin)
+    if checked.reason:
+        return checked
+    inputs ∈ dict[str, int] ← dict(left.inputs)
+    group ∈ str ← left.group if bool(inputs) else right.group
+    if str(left.group) == "!" or str(right.group) == "!" or (inputs and right.inputs and str(left.group) != str(right.group)):
+        return Observation(result, dict(), "!", origin, "")
+    other ∈ dict[str, int] ← dict(right.inputs)
+    for role in other:
+        if role in inputs and inputs[role] != other[role]:
+            return Observation(result, dict(), "!", origin, "")
+        inputs[role] ← other[role]
+    if not consistent(inputs):
+        return Observation(result, dict(), "!", origin, "")
+    return Observation(result, inputs, group, origin, "")
+
+
+def target_of(node ∈ object) → object:
+    if isinstance(node, ast.AnnAssign):
+        return node.target
+    if isinstance(node, ast.Assign) and len(node.targets) == 1:
+        targets ∈ list[object] ← node.targets
+        return targets[0]
+    return None
+
+
+def direct_call(node ∈ object, function ∈ object, values ∈ dict[str, Observation]) → Observation:
+    signature ∈ object ← function.args
+    params ∈ list[object] ← signature.args
+    args ∈ list[object] ← node.args
+    if function.decorator_list or signature.posonlyargs or signature.kwonlyargs or signature.vararg or signature.kwarg:
+        return Observation(reason="unsupported signature")
+    if signature.defaults or node.keywords or len(params) != len(args):
+        return Observation(reason="unsupported argument binding")
+    local ∈ dict[str, Observation] ← {}
+    inputs ∈ dict[str, int] ← {}
+    group ∈ str ← ""
+    conflict ∈ bool ← False
+    sources ∈ list[str] ← []
+    empty ∈ dict[str, object] ← {}
+    for index in range(len(params)):
+        key ∈ str ← params[index].arg
+        arg ∈ Observation ← evaluate(args[index], values, empty)
+        if arg.reason:
+            return Observation(reason="unresolved call argument")
+        local[key] ← arg
+        sources.append(key + " from " + str(arg.origin))
+        if key in ROLES:
+            if str(arg.group) == "!" or (arg.inputs and (not sole_role(arg, key) or (group and group != "#" + str(arg.group)))):
+                conflict ← True
+            if arg.inputs:
+                group ← "#" + str(arg.group)
+            inputs[key] ← int(arg.number)
+    body ∈ list[object] ← function.body
+    for step in body:
+        if isinstance(step, ast.Return):
+            result ∈ Observation ← evaluate(step.value, local, empty)
+            if result.reason:
+                return result
+            origin ∈ str ← str(function.name) + ":" + str(function.lineno) + " return:" + str(step.lineno) + " call:" + str(node.lineno)
+            origin ← origin + " (" + str(", ".join(sources)) + ")"
+            if len(origin) > 1024:
+                return Observation(reason="call exceeds provenance bound")
+            if conflict or not consistent(inputs) or (inputs and len(inputs) != len(params)):
+                return Observation(result.number, dict(), "!", origin, "")
+            if inputs:
+                return Observation(result.number, inputs, "call:" + str(node.lineno) + ":" + str(node.col_offset), origin, "")
+            return Observation(result.number, result.inputs, result.group, origin, "")
+        target ∈ object ← target_of(step)
+        if not isinstance(target, ast.Name):
+            break
+        part ∈ Observation ← evaluate(step.value, local, empty)
+        if part.reason:
+            return part
+        local[target.id] ← part
+    return Observation(reason="no simple local return")
+
+
+def evaluate(node ∈ object, values ∈ dict[str, Observation], functions ∈ dict[str, object]) → Observation:
+    if isinstance(node, ast.Constant) and type(node.value) == int:
+        return known(int(node.value), str(node.lineno))
+    if isinstance(node, ast.Name):
+        return values.get(node.id, Observation(reason="unknown binding " + str(node.id)))
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        return combine(known(0, "0"), evaluate(node.operand, values, functions), ast.Sub())
+    if isinstance(node, ast.BinOp):
+        return combine(evaluate(node.left, values, functions), evaluate(node.right, values, functions), node.op)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in functions:
+        return direct_call(node, functions[node.func.id], values)
+    return Observation()
+
+
+def question(path ∈ str, owner ∈ str, target ∈ object, value ∈ Observation) → dict[str, object]:
+    name ∈ str ← target.id
+    source ∈ str ← path + ":" + str(target.lineno)
+    identity ∈ str ← json.dumps([path, owner, target.lineno, target.col_offset, name])
+    inputs ∈ dict[str, int] ← {}
+    record ∈ dict[str, object] ← dict(version=1, id=identity, source=source, name=name, inputs=inputs)
+    if value.reason:
+        record["unavailable"] ← value.reason
+    else:
+        record["actual"] ← value.number
+        if str(value.group) != "!":
+            inputs.update(value.inputs)
+        fact ∈ str ← "integer producer " + str(value.origin)
+        if str(value.group) == "!":
+            fact ← fact + " (conflicting roles or buffers)"
+        record["context"] ← [dict(source="Ithon " + path + " " + owner, fact=fact)]
+    return record
+
+
+def scope(path ∈ str, owner ∈ str, body ∈ list[object], output ∈ list[dict[str, object]]) → None:
+    values ∈ dict[str, Observation] ← {}
+    functions ∈ dict[str, object] ← {}
+    for step in body:
+        if isinstance(step, ast.FunctionDef):
+            values.pop(step.name, None)
+            functions[step.name] ← step
+            scope(path, str(step.name), step.body, output)
+            continue
+        if isinstance(step, ast.ClassDef):
+            methods ∈ list[object] ← step.body
+            for method in methods:
+                if isinstance(method, ast.FunctionDef):
+                    scope(path, str(step.name) + "." + str(method.name), method.body, output)
+        target ∈ object ← target_of(step)
+        if isinstance(target, ast.Name) and step.value:
+            value ∈ Observation ← evaluate(step.value, values, functions)
+            output.append(question(path, owner, target, value))
+            if value.reason:
+                # Unsupported expressions may call code or rebind names.
+                functions.clear()
+                values.clear()
+            functions.pop(target.id, None)
+            values[target.id] ← binding(target.id, value, str(target.id) + ":" + str(target.lineno))
+            continue
+        # No reaching definitions survive an unmodelled statement.
+        values.clear()
+        functions.clear()
+        if isinstance(step, (ast.Return, ast.Raise)):
+            break
+        if not isinstance(step, ast.ClassDef):
+            nodes ∈ list[object] ← list(ast.walk(step))
+            for child in nodes:
+                skipped ∈ object ← target_of(child)
+                if isinstance(skipped, ast.Name) and child.value:
+                    output.append(question(path, owner, skipped, Observation(reason="unsupported control flow")))

@@ -2,7 +2,7 @@
 import argparse
 import csv
 import sys
-from builtins import list, dict, tuple, sorted
+from builtins import list, dict, tuple, sorted, globals
 from typing import Sequence
 from discovery import Project, discover
 from project_names import Question, questions, discuss_project, matching_words
@@ -78,4 +78,6 @@ def main() → None:
         scan(project, output, args.trace)
 
 
-main()
+environment ∈ dict[str, object] ← globals()
+if str(environment.get("__name__")) == "__main__":
+    main()

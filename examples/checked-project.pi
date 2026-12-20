@@ -1,0 +1,51 @@
+"""Emit v1 questions from the same checked modules that supplied project advice."""
+import csv
+import io
+import json
+import sys
+from pathlib import Path
+from builtins import list, dict, compile, SyntaxError, ValueError, sorted
+
+arguments ∈ list[str] ← list(sys.argv)
+here ∈ object ← Path(arguments[0]).resolve().parent
+sys.path.insert(0, str(here.parent))
+sys.path.insert(0, str(here.joinpath("name_exchange")))
+import ask
+import scan
+import project_context
+from discovery import discover
+from checked_stores import scope
+
+project ∈ object ← discover(arguments[1])
+table ∈ object ← io.StringIO()
+scan.scan(project, csv.writer(table, delimiter="\t", lineterminator="\n"), False)
+advice ∈ object ← project_context.index_scan(table.getvalue().encode("utf-8"))
+modules ∈ dict[str, object] ← project.index.modules
+problems ∈ list[str] ← list(project.problems)
+paths ∈ list[str] ← sorted(modules)
+compiled ∈ int ← 0
+stores ∈ int ← 0
+integers ∈ int ← 0
+joins ∈ int ← 0
+for path in paths:
+    tree ∈ object ← modules[path]
+    try:
+        compile(tree, path, "exec")
+    except (SyntaxError, ValueError) as error:
+        problems.append(path + " " + str(error))
+        continue
+    compiled ← compiled + 1
+    records ∈ list[dict[str, object]] ← []
+    scope(path, "<module>", tree.body, records)
+    for record in records:
+        stores ← stores + 1
+        if "actual" in record:
+            integers ← integers + 1
+        before ∈ int ← len(list(record.get("context", list())))
+        project_context.attach_context(advice, record)
+        if len(list(record.get("context", list()))) > before:
+            joins ← joins + 1
+        line ∈ str ← json.dumps(record, sort_keys=True)
+        ask.read_question(line.encode("utf-8"))
+        print(line)
+sys.stderr.write(str(json.dumps(dict(indexed=project.files, compiled=compiled, stores=stores, integers=integers, advice_joins=joins, rejected=problems))) + "\n")

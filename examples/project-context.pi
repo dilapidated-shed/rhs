@@ -1,47 +1,15 @@
 """Attach scan.pi advice from the same checkout using exact source and name."""
-import csv
-import hashlib
-import io
 import sys
 from pathlib import Path
-from builtins import ValueError, list, dict, type
+from builtins import list, dict
 
 arguments ∈ list[str] ← list(sys.argv)
 sys.path.insert(0, str(Path(arguments[0]).resolve().parent.parent))
 import ask
-
-def index_scan(data ∈ bytes) → dict[str, dict[str, list[dict[str, str]]]]:
-    index ∈ dict[str, dict[str, list[dict[str, str]]]] ← {}
-    digest ∈ str ← hashlib.sha256(data).hexdigest()
-    rows ∈ object ← csv.DictReader(io.StringIO(data.decode("utf-8")), delimiter="\t", strict=True)
-    headers ∈ list[str] ← ["source", "owner", "identifier", "decision", "candidate", "reason", "other_file"]
-    if str(rows.fieldnames) != str(headers):
-        raise ValueError("expected scan.pi project table")
-    records ∈ list[dict[str, str]] ← list(rows)
-    for row in records:
-        if len(row) != len(headers) or type(row["other_file"]) != str:
-            raise ValueError("incomplete or extra scan fields")
-        source ∈ str ← ask.read_text(row["source"], "source")
-        name ∈ str ← ask.read_text(row["identifier"], "identifier")
-        origin ∈ str ← "scan.pi sha256=" + digest + " " + source + " in " + row["owner"]
-        if row["other_file"]:
-            origin ← origin + " via " + row["other_file"]
-        fact ∈ str ← row["decision"] + " " + name + " " + row["candidate"] + " (" + row["reason"] + ")"
-        empty ∈ list[dict[str, str]] ← []
-        index.setdefault(source, dict()).setdefault(name, empty).append({"source": origin, "fact": fact})
-    return index
-
-index ∈ dict[str, dict[str, list[dict[str, str]]]] ← index_scan(Path(arguments[1]).read_bytes())
+import project_context
+index ∈ dict[str, dict[str, list[dict[str, str]]]] ← project_context.index_scan(Path(arguments[1]).read_bytes())
 
 def attach_context(question ∈ dict[str, object]) → None:
-    source ∈ str ← str(question["source"])
-    name ∈ str ← str(question["name"])
-    if source in index and name in index[source]:
-        matches ∈ list[dict[str, str]] ← index[source][name]
-        if len(matches) == 1:
-            empty ∈ list[object] ← []
-            context ∈ list[object] ← list(question.get("context", empty))
-            context.append(matches[0])
-            question["context"] ← context
+    project_context.attach_context(index, question)
 
 ask.relay(attach_context)
