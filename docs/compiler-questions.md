@@ -1,5 +1,9 @@
 # Asking RHS about a named computation
 
+[Project review with trained advisers](advisers.md) runs the scanner and
+checks each contribution before computing the final answer. The mock
+exchange below remains a control for the protocol.
+
 ## Check a project
 
 From the RHS root with the same pinned Ithon runner, run

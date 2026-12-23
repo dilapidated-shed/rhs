@@ -1,0 +1,60 @@
+"""Review a project or a batch of v1 questions, preserving one answer per store."""
+import json
+import subprocess
+import sys
+from pathlib import Path
+from builtins import list, dict, ValueError
+import ask
+
+
+def count(totals ∈ dict[str, int], key ∈ str) → None:
+    totals[key] ← int(totals.get(key, 0)) + 1
+
+
+def consult(questions ∈ list[str], component ∈ str, command ∈ list[str]) → list[str]:
+    payload ∈ str ← "\n".join(questions)
+    if questions:
+        payload ← payload + "\n"
+    process ∈ object ← subprocess.run(command, input=payload, stdout=subprocess.PIPE, text=True, check=True)
+    proposed ∈ list[str] ← process.stdout.splitlines()
+    if len(proposed) != len(questions):
+        raise ValueError("expected one reply per question from " + component)
+    for index in range(len(questions)):
+        ask.verify_contribution(questions[index], proposed[index], component)
+    return proposed
+
+
+def review(arguments ∈ list[str]) → None:
+    if len(arguments) < 3 or len(arguments) > 5:
+        raise ValueError("expected review.pi ITHON PROJECT_OR_DASH [TRAINING.tsv [NEW_MODEL_DIRECTORY]]")
+    root ∈ str ← str(Path(arguments[0]).resolve().parent)
+    ithon ∈ str ← arguments[1]
+    project ∈ str ← arguments[2]
+    training ∈ str ← arguments[3] if len(arguments) > 3 else root + "/examples/conventions.tsv"
+    if project == "-":
+        lines ∈ list[str] ← sys.stdin.read().splitlines()
+    else:
+        driver ∈ list[str] ← [ithon, root + "/examples/checked-project.pi", project]
+        scan ∈ object ← subprocess.run(driver, text=True, stdout=subprocess.PIPE, check=True)
+        lines ← scan.stdout.splitlines()
+    for component in ["vector", "cart"]:
+        lines ← consult(lines, component, [ithon, root + "/opinion.pi", component, training])
+    if len(arguments) == 5:
+        lines ← consult(lines, "language_model", [ithon, root + "/language_model.pi", arguments[4]])
+    totals ∈ dict[str, int] ← {"questions": len(lines), "integers_with_inputs": 0, "conflicts": 0}
+    for line in lines:
+        question ∈ dict[str, object] ← ask.read_question(line.encode("utf-8"))
+        reply ∈ dict[str, object] ← ask.answer(question)
+        if "actual" in question and question["inputs"]:
+            count(totals, "integers_with_inputs")
+        if reply["conflict"]:
+            count(totals, "conflicts")
+        count(totals, "rule/" + str(reply["status"]))
+        opinions ∈ list[dict[str, str]] ← list(question["opinions"])
+        for opinion in opinions:
+            count(totals, opinion["component"] + "/" + opinion["status"])
+        print(json.dumps(reply))
+    sys.stderr.write(str(json.dumps(totals, sort_keys=True)) + "\n")
+
+
+review(list(sys.argv))

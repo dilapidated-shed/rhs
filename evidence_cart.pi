@@ -1,0 +1,109 @@
+"""Binary CART for observed features. Only the training rows supply labels."""
+from builtins import ValueError, dict, list, repr, sorted, tuple, type
+from typing import NamedTuple, Sequence
+
+
+class Node(NamedTuple):
+    agreements ∈ int ← 0
+    contradictions ∈ int ← 0
+    split ∈ str ← ""
+    zero ∈ object ← None
+    one ∈ object ← None
+
+
+class Tree(NamedTuple):
+    names ∈ Sequence[str] ← tuple()
+    root ∈ Node ← Node()
+
+
+def feature_names(row ∈ dict[str, int]) → list[str]:
+    if type(row) != dict or not row:
+        raise ValueError("expected a nonempty feature dictionary")
+    for name in row:
+        if type(name) != str or not name.strip():
+            raise ValueError("expected a nonblank feature name")
+        if type(row[name]) != int or not (row[name] in [0, 1]):
+            raise ValueError("expected a binary integer for " + name)
+    return sorted(row)
+
+
+def grow(rows ∈ list[dict[str, int]], labels ∈ list[str], indices ∈ list[int], names ∈ list[str]) → Node:
+    count ∈ int ← len(indices)
+    agreements ∈ int ← 0
+    for index in indices:
+        agreements ← agreements + int(labels[index] == "agreement")
+    if agreements == 0 or agreements == count:
+        return Node(agreements, count - agreements)
+
+    best ∈ str ← ""
+    numerator ∈ int ← -1
+    denominator ∈ int ← 1
+    for name in names:
+        ones ∈ int ← 0
+        agreeing_ones ∈ int ← 0
+        for index in indices:
+            if rows[index][name] == 1:
+                ones ← ones + 1
+                agreeing_ones ← agreeing_ones + int(labels[index] == "agreement")
+        if ones == 0 or ones == count:
+            continue
+        # Weighted Gini decrease, omitting the common factor 2 / count².
+        # Strict comparison keeps the first (alphabetical) split on a tie.
+        delta ∈ int ← count × agreeing_ones - ones × agreements
+        weight ∈ int ← ones × (count - ones)
+        if delta × delta × denominator > numerator × weight:
+            numerator ← delta × delta
+            denominator ← weight
+            best ← name
+    if not best:
+        return Node(agreements, count - agreements)
+
+    # Zero gain can still reveal an interaction. Each child fixes one more
+    # feature, so even then the depth cannot exceed the number of features.
+    zero ∈ list[int] ← []
+    one ∈ list[int] ← []
+    for index in indices:
+        if rows[index][best] == 0:
+            zero.append(index)
+        else:
+            one.append(index)
+    return Node(agreements, count - agreements, best,
+                grow(rows, labels, zero, names), grow(rows, labels, one, names))
+
+
+def train(rows ∈ list[dict[str, int]], labels ∈ list[str]) → object:
+    if type(rows) != list or type(labels) != list or not rows or len(rows) != len(labels):
+        raise ValueError("expected training rows with one label each")
+    names ∈ list[str] ← feature_names(rows[0])
+    for index in range(len(rows)):
+        if feature_names(rows[index]) != names:
+            raise ValueError("inconsistent training features")
+        if type(labels[index]) != str or not (labels[index] in ["agreement", "contradiction"]):
+            raise ValueError("expected an agreement or contradiction label")
+    return Tree(tuple(names), grow(rows, labels, list(range(len(rows))), names))
+
+
+def predict(model ∈ object, features ∈ dict[str, int]) → dict[str, str]:
+    if type(model) != Tree:
+        raise ValueError("expected a trained tree")
+    expected ∈ list[str] ← list(model.names)
+    if feature_names(features) != expected:
+        raise ValueError("expected the trained feature set")
+    node ∈ object ← model.root
+    path ∈ list[str] ← []
+    while node.split:
+        name ∈ str ← node.split
+        bit ∈ int ← features[name]
+        display ∈ str ← name if name.isidentifier() else repr(name)
+        path.append(display + "=" + str(bit))
+        node ← node.one if bit == 1 else node.zero
+    agreements ∈ int ← int(node.agreements)
+    contradictions ∈ int ← int(node.contradictions)
+    status ∈ str ← "insufficient_evidence"
+    if agreements > contradictions:
+        status ← "agreement"
+    elif agreements < contradictions:
+        status ← "contradiction"
+    route ∈ str ← ", ".join(path) if len(path) > 0 else "root"
+    support ∈ str ← "agreement=" + str(agreements) + ", contradiction=" + str(contradictions)
+    return {"status": status, "evidence": route + " | " + support}

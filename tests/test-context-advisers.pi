@@ -1,0 +1,102 @@
+"""Change the arithmetic and the project vocabulary independently."""
+import hashlib
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from builtins import AssertionError, dict, list
+
+arguments ∈ list[str] ← list(sys.argv)
+root ∈ str ← arguments[1]
+ithon ∈ str ← arguments[2]
+sys.path.insert(0, root)
+import ask
+
+training ∈ str ← root + "/examples/conventions.tsv"
+digest ∈ str ← hashlib.sha256(Path(training).read_bytes()).hexdigest()
+fixture ∈ str ← """def locate() → int:
+    linear_index ∈ int ← 23
+    columns ∈ int ← 7
+    col_number ∈ int ← linear_index % columns
+    row_num ∈ int ← linear_index % columns
+    return col_number
+"""
+
+
+def require(ok ∈ bool, detail ∈ object) → None:
+    if not ok:
+        raise AssertionError(str(detail))
+
+
+def run(command ∈ list[str], lines ∈ list[str]) → list[str]:
+    payload ∈ str ← "\n".join(lines)
+    process ∈ object ← subprocess.run(command, input=payload, text=True, capture_output=True, timeout=30)
+    result ∈ list[str] ← process.stdout.splitlines()
+    require(int(process.returncode) == 0 and len(result) == 4, str(command) + str(process.stderr) + str(result))
+    return result
+
+
+def exchange(directory ∈ str) → dict[str, dict[str, object]]:
+    lines ∈ list[str] ← run([ithon, root + "/examples/checked-project.pi", directory], [])
+    for component in ["vector", "cart"]:
+        proposed ∈ list[str] ← run([ithon, root + "/opinion.pi", component, training], lines)
+        for index in range(len(lines)):
+            ask.verify_contribution(lines[index], proposed[index], component)
+        lines ← proposed
+    replies ∈ list[str] ← run([ithon, root + "/ask.pi"], lines)
+    stores ∈ dict[str, dict[str, object]] ← {}
+    for index in range(len(lines)):
+        question ∈ dict[str, object] ← ask.read_question(lines[index].encode("utf-8"))
+        reply ∈ dict[str, object] ← json.loads(replies[index])
+        require(str(reply["id"]) == str(question["id"]), reply)
+        require(str(json.dumps(reply["question"], sort_keys=True)) == str(json.dumps(question, sort_keys=True)), reply)
+        require(str(reply["status"]) == "insufficient_evidence" and reply["conflict"] == False, reply)
+        stores[str(question["name"])] ← question
+    require(len(stores) == 4 and int(stores["linear_index"]["actual"]) == 23 and int(stores["columns"]["actual"]) == 7, stores)
+    return stores
+
+
+def check(question ∈ dict[str, object], alias ∈ str, operator ∈ str, expected ∈ str) → None:
+    name ∈ str ← str(question["name"])
+    actual ∈ int ← 2 if operator == "%" else 3
+    require(int(question["actual"]) == actual, question)
+    require(str(json.dumps(question["inputs"], sort_keys=True)) == '{"columns": 7, "linear_index": 23}', question)
+    context ∈ list[dict[str, str]] ← list(question["context"])
+    require(len(context) == 2 and context[0]["fact"].startswith("integer producer "), context)
+    origin ∈ str ← context[1]["source"]
+    require(origin.startswith("scan.pi sha256=") and str(question["source"]) + " in " in origin and "helper.c:1" in origin, origin)
+    fact ∈ str ← context[1]["fact"]
+    if expected == "insufficient_evidence":
+        require("rival.c:1" in origin and fact.startswith("question col_number column_number | color_number ("), context)
+    else:
+        require(not ("rival.c:1" in origin) and fact.startswith("suggest " + name + " " + alias + " ("), context)
+    opinions ∈ list[dict[str, str]] ← list(question["opinions"])
+    require(len(opinions) == 2, question)
+    for opinion in opinions:
+        component ∈ str ← opinion["component"]
+        require(opinion["source"] == "rhs/" + component + "/v1 training sha256=" + digest, opinion)
+        require(opinion["status"] == expected, opinion)
+        if expected == "insufficient_evidence":
+            require("competing project expansions" in opinion["evidence"], opinion)
+        else:
+            observed ∈ str ← "positions/" + alias + " observed index" + operator + "columns"
+            require(observed + " via scan suggestion " + alias in opinion["evidence"], opinion)
+
+
+with tempfile.TemporaryDirectory() as folder:
+    project ∈ object ← Path(folder)
+    project.joinpath("helper.c").write_text("int helper(void){int column_number=0;int row_number=1;return column_number+row_number;}")
+    for rival in [False, True]:
+        if rival:
+            project.joinpath("rival.c").write_text("int f(void){int color_number=0;return color_number;}")
+        for operator in ["%", "//"]:
+            project.joinpath("location.pi").write_text(fixture.replace("%", operator))
+            stores ∈ dict[str, dict[str, object]] ← exchange(str(folder))
+            column ∈ str ← "agreement" if operator == "%" else "contradiction"
+            row ∈ str ← "contradiction" if operator == "%" else "agreement"
+            if rival:
+                column ← "insufficient_evidence"
+            check(stores["col_number"], "column_number", operator, column)
+            check(stores["row_num"], "row_number", operator, row)
+            print("operator", operator, "rival", rival, "vector and cart", "col_number", column, "row_num", row)

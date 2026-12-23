@@ -1,0 +1,123 @@
+"""Exercise the learned splits, their supporting rows and both input boundaries."""
+import json
+import sys
+from builtins import AssertionError, ValueError, list, reversed
+
+args ∈ list[str] ← list(sys.argv)
+sys.path.insert(0, args[1])
+import evidence_cart
+
+A ∈ str ← "agreement"
+C ∈ str ← "contradiction"
+U ∈ str ← "insufficient_evidence"
+
+
+def check(tree ∈ object, row ∈ dict[str, int], status ∈ str, evidence ∈ str) → None:
+    actual ∈ dict[str, str] ← evidence_cart.predict(tree, row)
+    expected ∈ dict[str, str] ← {"status": status, "evidence": evidence}
+    if actual != expected:
+        raise AssertionError(str(actual) + " expected " + str(expected))
+
+
+def weighted_split() → None:
+    # The first feature isolates one pure row, leaving 3 vs 4 on the other
+    # side. Its weighted child impurity is 3/7. The second has two groups
+    # of four, each 3 vs 1, for a smaller impurity of 3/8.
+    both ∈ dict[str, int] ← {"first": 1, "second": 1}
+    second ∈ dict[str, int] ← {"first": 0, "second": 1}
+    neither ∈ dict[str, int] ← {"first": 0, "second": 0}
+    rows ∈ list[dict[str, int]] ← [both, second, second, second, neither, neither, neither, neither]
+    labels ∈ list[str] ← [A, A, A, C, A, C, C, C]
+    tree ∈ object ← evidence_cart.train(rows, labels)
+    check(tree, neither, C, "second=0 | agreement=1, contradiction=3")
+    check(tree, second, A, "second=1, first=0 | agreement=2, contradiction=1")
+    check(tree, both, A, "second=1, first=1 | agreement=1, contradiction=0")
+
+    # Now the two splits have equal squared numerators. Dividing by the
+    # child sizes favors the pure pair over the four-vs-four split.
+    first ∈ dict[str, int] ← {"first": 1, "second": 0}
+    rows ← [both, both, first, first, neither, neither, neither, neither]
+    tree ← evidence_cart.train(rows, labels)
+    check(tree, both, A, "second=1 | agreement=2, contradiction=0")
+
+
+def interaction() → None:
+    # Neither bit alone predicts the class. The two gains tie at zero.
+    rows ∈ list[dict[str, int]] ← [
+        {"y": 0, "x": 0}, {"y": 1, "x": 0}, {"x": 1, "y": 0}, {"x": 1, "y": 1}
+    ]
+    labels ∈ list[str] ← [A, C, C, A]
+    tree ∈ object ← evidence_cart.train(rows, labels)
+    reordered ∈ object ← evidence_cart.train(list(reversed(rows)), list(reversed(labels)))
+    flipped ∈ object ← evidence_cart.train(rows, [C, A, A, C])
+    for model in [tree, reordered]:
+        check(model, rows[0], A, "x=0, y=0 | agreement=1, contradiction=0")
+        check(model, rows[1], C, "x=0, y=1 | agreement=0, contradiction=1")
+        check(model, rows[2], C, "x=1, y=0 | agreement=0, contradiction=1")
+        check(model, rows[3], A, "x=1, y=1 | agreement=1, contradiction=0")
+    check(flipped, rows[1], A, "x=0, y=1 | agreement=1, contradiction=0")
+
+
+def leaves() → None:
+    zero ∈ dict[str, int] ← {"x": 0}
+    one ∈ dict[str, int] ← {"x": 1}
+    tie ∈ object ← evidence_cart.train([zero, zero, one], [C, A, A])
+    check(tie, zero, U, "x=0 | agreement=1, contradiction=1")
+    check(tie, one, A, "x=1 | agreement=1, contradiction=0")
+    pure ∈ object ← evidence_cart.train([zero, one], [C, C])
+    check(pure, one, C, "root | agreement=0, contradiction=2")
+    mixed ∈ object ← evidence_cart.train([zero, zero], [A, C])
+    check(mixed, zero, U, "root | agreement=1, contradiction=1")
+    product ∈ object ← evidence_cart.train([{"count*width": 1}, {"count*width": 0}], [A, C])
+    check(product, {"count*width": 1}, A, "'count*width'=1 | agreement=1, contradiction=0")
+
+
+def reject_training(rows ∈ list[dict[str, int]], labels ∈ list[str], reason ∈ str) → None:
+    try:
+        evidence_cart.train(rows, labels)
+    except ValueError as error:
+        if reason in str(error):
+            return
+        raise AssertionError(str(error))
+    raise AssertionError("accepted malformed training data " + str(rows) + str(labels))
+
+
+def invalid() → None:
+    row ∈ dict[str, int] ← {"x": 0, "unused": 1}
+    # Even a pure root must check the full prediction schema.
+    tree ∈ object ← evidence_cart.train([row], [A])
+    reject_training([], [], "training rows")
+    reject_training([row], [A, C], "one label")
+    reject_training([row], [U], "label")
+    reject_training([row, {"x": 1}], [A, A], "inconsistent")
+    reject_training([row, {"x": 0, "z": 1}], [A, A], "inconsistent")
+    cases ∈ dict[str, str] ← {
+        "null": "dictionary", "{}": "dictionary", '{" ": 0}': "feature name",
+        '{"x": 1, "unused": false}': "binary", '{"x": 1, "unused": 0.0}': "binary",
+        '{"x": 1, "unused": "1"}': "binary", '{"x": 1, "unused": 2}': "binary",
+        '{"x": 1, "unused": -1}': "binary"
+    }
+    for source in cases:
+        bad ∈ dict[str, int] ← json.loads(source)
+        reject_training([bad], [A], cases[source])
+        reject_prediction(tree, bad, cases[source])
+    reject_prediction(tree, {"x": 0}, "feature set")
+    reject_prediction(tree, {"x": 0, "unused": 0, "z": 0}, "feature set")
+    reject_prediction(tree, {"x": 0, "z": 1}, "feature set")
+
+
+def reject_prediction(tree ∈ object, row ∈ dict[str, int], reason ∈ str) → None:
+    try:
+        evidence_cart.predict(tree, row)
+    except ValueError as error:
+        if reason in str(error):
+            return
+        raise AssertionError(str(error))
+    raise AssertionError("accepted malformed prediction data " + str(row))
+
+
+weighted_split()
+interaction()
+leaves()
+invalid()
+print("PASS weighted Gini, interactions, stable split ties, label reversal, leaf support and input rejection")

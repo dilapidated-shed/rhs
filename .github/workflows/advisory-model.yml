@@ -1,0 +1,63 @@
+name: RHS advisory language model
+on:
+  pull_request:
+    paths:
+      - .github/workflows/advisory-model.yml
+      - language_model.pi
+      - tests/test-language-model.pi
+      - ask.pi
+      - rhs_names.pi
+      - examples/compiler.pi
+      - examples/compiler-input.pi
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compiler-questions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RHS_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+      ITHON_CHECK_RECEIPT: ${{ github.workspace }}/.advisory/checked.jsonl
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.RHS_SOURCE }}
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: dilapidated-shed/ithon
+          ref: d6e83969f82512e920fb17b44326cb54f31d015c
+          path: .advisory/ithon
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: isomorphisms/catfood
+          ref: a8e3becbf9af1855a53f84d19902ac1df672d6c3
+          path: .advisory/catfood
+          persist-credentials: false
+      - name: Check the compiler exchange and parser offline
+        run: .advisory/ithon/ithon tests/test-language-model.pi
+      - name: Verify source revisions and acquire the Cat Food CPU model runtime
+        run: .advisory/ithon/ithon tests/test-language-model.pi --provision
+      - name: Run pinned Qwen on the fixed compiler fixture and verify its contributions
+        env:
+          ITHON_PYTHON: ${{ github.workspace }}/.advisory/model-runtime/bin/python
+        run: .advisory/ithon/ithon tests/test-language-model.pi --hosted
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: advisory-model-${{ env.RHS_SOURCE }}
+          path: |
+            .advisory/checked.jsonl
+            .advisory/sources.json
+            .advisory/profile
+            .advisory/provision
+            .advisory/questions.jsonl
+            .advisory/replies.jsonl
+            .advisory/evidence
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90
