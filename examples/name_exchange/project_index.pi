@@ -1,0 +1,53 @@
+"""Locations and observed uses from the first pass over one source tree."""
+from typing import NamedTuple
+from builtins import list, dict
+from exchange import Fact
+
+
+def site(path ∈ str, line ∈ int) → str:
+    return path + ":" + str(line)
+
+
+class Binding(NamedTuple):
+    path ∈ str ← ""
+    owner ∈ str ← ""
+    name ∈ str ← ""
+
+
+class Index:
+    def __init__(self ∈ Index) → None:
+        names ∈ dict[str, dict[str, int]] ← {}
+        functions ∈ dict[str, list[Fact]] ← {}
+        uses ∈ dict[Binding, list[Fact]] ← {}
+        parameters ∈ dict[Binding, str] ← {}
+        locals_by_owner ∈ dict[Binding, str] ← {}
+        self.__dict__.update(names=names, functions=functions, uses=uses, modules=dict(), parameters=parameters, declarations=locals_by_owner)
+
+    def include(self ∈ Index, other ∈ Index) → None:
+        vocabulary ∈ dict[str, dict[str, int]] ← other.names
+        functions ∈ dict[str, list[Fact]] ← other.functions
+        for name in vocabulary:
+            self.names.setdefault(name, dict()).update(vocabulary[name])
+        for name in functions:
+            self.functions.setdefault(name, list()).extend(functions[name])
+        self.modules.update(other.modules)
+        self.parameters.update(other.parameters)
+        self.declarations.update(other.declarations)
+        self.uses.update(other.uses)
+
+    def word(self ∈ Index, path ∈ str, line ∈ int, name ∈ str) → None:
+        self.names.setdefault(name, dict()).setdefault(path, line)
+
+    def function(self ∈ Index, path ∈ str, line ∈ int, name ∈ str, scope ∈ str) → None:
+        self.word(path, line, name)
+        self.functions.setdefault(name, list()).append(Fact(site(path, line), "scope", scope))
+
+    def declaration(self ∈ Index, path ∈ str, line ∈ int, owner ∈ str, name ∈ str) → None:
+        self.declarations.setdefault(Binding(path, owner, name), site(path, line))
+
+    def parameter(self ∈ Index, path ∈ str, line ∈ int, owner ∈ str, name ∈ str) → None:
+        self.parameters.setdefault(Binding(path, owner, name), site(path, line))
+
+    def use(self ∈ Index, path ∈ str, line ∈ int, owner ∈ str, name ∈ str, rule ∈ str, candidate ∈ str) → None:
+        key ∈ Binding ← Binding(path, owner, name)
+        self.uses.setdefault(key, list()).append(Fact(site(path, line), rule, candidate))

@@ -1,5 +1,82 @@
 # Asking RHS about a named computation
 
+## Check a project
+
+From the RHS root with the same pinned Ithon runner, run
+
+```text
+../ithon/ithon examples/checked-project.pi /path/to/project > questions.jsonl
+../ithon/ithon ask.pi < questions.jsonl
+```
+
+The [driver](../examples/checked-project.pi) discovers the project once.
+The [scanner](../examples/name_exchange/scan.pi) sees checked Ithon and
+lexical C and header evidence. The [store pass](../examples/checked_stores.pi)
+uses the same checked Ithon trees after a successful compile. Neither pass
+executes the project. Standard error reports discovery decisions, file
+rejections, compiled modules, emitted stores, integer results and advice
+joins. Review rejected paths before interpreting coverage.
+
+Each question describes one static site, conditional on reaching it.
+The ID encodes relative path, owner, line, lowered tree column and target.
+The source stays at path and line for compatibility. The existing context
+filter attaches unique scanner matches with their table digest and witnesses.
+A spelling suggestion or competing reading cannot supply an input, change
+the target, or vote on the result. The existing rule in ask.pi determines
+the status. No convention is learned from the observed integers.
+
+For example, in [compiler-input.pi](../examples/compiler-input.pi) the new
+pass obtains 7 and 28 for the first two cb stores, with no operand roles.
+Both abstain. It recovers 28 for cbRuntime because the two reaching
+definitions are known integer constants. This gives agreement. The original
+fixed demonstration below uses different evidence.
+
+### Scope of the analysis
+
+* A direct name store can copy an earlier integer and its evidence. Supported
+  expressions include integer literals, unary minus, addition, subtraction,
+  multiplication, floor division and remainder. Values are limited to 256
+  bits and combined provenance to 1,024 characters.
+* Explicit role names follow rhs_names.pi. A common prefix on element_count
+  and bytes_per_element distinguishes buffers. Only used operands contribute.
+  Mixed groups or incompatible roles withhold inputs even when arithmetic
+  gives a result. These are naming assumptions, not proof of physical units.
+* A direct call to a previously defined function in the same straight-line
+  scope binds positional arguments to formal names. A simple local assignment
+  chain and return can be evaluated without knowing the function name.
+  Explicit formal roles describe the call even when a faulty function
+  ignores one argument. No caller-wide search fills missing roles.
+* A fresh scope starts with no known globals or parameter values. Unsupported
+  expressions and control flow discard reaching facts. Branch stores are
+  reported as unavailable. Container writes, unpacking and augmented stores
+  have no direct assignment question. Imported, recursive and nested calls,
+  dynamic rebinding and arbitrary side effects are outside this analysis.
+
+### Reproduce the measurements
+
+```text
+../ithon/ithon examples/name_exchange/project-checks.pi
+../ithon/ithon tests/test-ask.pi "$PWD" "$PWD/../ithon/ithon"
+../ithon/ithon tests/test-checked-project.pi "$PWD" "$PWD/../ithon/ithon"
+```
+
+The [integration test](../tests/test-checked-project.pi) verifies unique
+IDs, order and every echoed question across the process boundary.
+
+| Input | Result |
+| --- | --- |
+| Seven RHS modules at f175513, listed in the test | 205 questions, six recovered integer initializers, two advice joins, 205 abstentions |
+| Two vocabulary conditions | All 13 labeled stores matched in each run. A separate packet_buf store kept 18 while new evidence changed the suggestion to a question. |
+| Existing grounding corpus, generated functions with explicit roles | 204 of 204 values and statuses matched, including 136 held-out cases. 84 agreements and 120 contradictions. |
+
+The seven modules include noninteger stores. All six recovered values are
+zero initializers. Both scanner joins concern unavailable dictionary reads
+in rhs_names.pi. This sample provides no estimate of verdict accuracy in
+ordinary projects. The generated corpus tests supported arithmetic and
+declared conventions under controlled conditions.
+
+## Fixed compiler demonstration
+
 From the RHS root with the [pinned Ithon checkout](observed-names.md) alongside it, run
 
 ```text

@@ -1,0 +1,195 @@
+"""Exercise project discovery, checked stores and the unmodified JSONL responder."""
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from builtins import list, dict, AssertionError, sorted
+
+arguments ∈ list[str] ← list(sys.argv)
+root ∈ str ← arguments[1]
+ithon ∈ str ← arguments[2]
+
+
+def require(ok ∈ bool, detail ∈ object) → None:
+    if not ok:
+        raise AssertionError(str(detail))
+
+
+def replay(directory ∈ str) → list[dict[str, object]]:
+    scan ∈ object ← subprocess.run([ithon, root + "/examples/checked-project.pi", directory],
+                                 text=True, capture_output=True, timeout=30)
+    if int(scan.returncode) != 0 or not scan.stdout:
+        raise AssertionError(str(scan.stderr)[:500])
+    if Path(directory).joinpath("invalid.pi").exists():
+        require("invalid.pi" in str(scan.stderr), scan.stderr)
+    lines ∈ list[str] ← scan.stdout.splitlines()
+    process ∈ object ← subprocess.run([ithon, root + "/ask.pi"], input=scan.stdout,
+                                    text=True, capture_output=True, timeout=30)
+    require(int(process.returncode) == 0, process.stderr)
+    replies ∈ list[str] ← process.stdout.splitlines()
+    require(len(lines) == len(replies), "missing replies")
+    seen ∈ list[str] ← []
+    rows ∈ list[dict[str, object]] ← []
+    for index in range(len(lines)):
+        question ∈ dict[str, object] ← json.loads(lines[index])
+        reply ∈ dict[str, object] ← json.loads(replies[index])
+        identity ∈ str ← str(question["id"])
+        require(not (identity in seen) and str(reply["id"]) == identity, identity)
+        seen.append(identity)
+        require(str(json.dumps(reply["question"], sort_keys=True)) == lines[index], reply)
+        question["status"] ← reply["status"]
+        rows.append(question)
+    return rows
+
+
+fixture ∈ str ← """\
+def quasar(bytes_per_element ∈ int, element_count ∈ int) → int:
+    intermediate ∈ int ← element_count
+    return intermediate
+
+def lattice(element_count ∈ int, bytes_per_element ∈ int) → int:
+    return bytes_per_element × element_count
+
+def unfamiliar(x ∈ int, y ∈ int) → int:
+    return x × y
+
+def local() → int:
+    packet_buf ∈ int ← 3 × 6
+    return packet_buf
+
+blue_bytes_per_element ∈ int ← 8
+red_element_count ∈ int ← 7
+blue_element_count ∈ int ← 3
+red_bytes_per_element ∈ int ← 4
+copy ∈ int ← red_element_count
+partial ∈ int ← quasar(red_bytes_per_element, copy)
+cbBlue ∈ int ← blue_bytes_per_element × blue_element_count
+cbRed ∈ int ← partial
+cbSecond ∈ int ← lattice(9, 2)
+cbMixed ∈ int ← blue_element_count × red_bytes_per_element
+cbSwapped ∈ int ← lattice(red_bytes_per_element, red_element_count)
+cbCrossCall ∈ int ← lattice(blue_element_count, red_bytes_per_element)
+cbChanged ∈ int ← cbBlue - 1
+cbLiteral ∈ int ← 24
+cbUnknown ∈ int ← unfamiliar(5, 6)
+cbRed ← red_element_count × red_bytes_per_element
+box ∈ list[int] ← [28]
+cbIndirect ∈ int ← box[0]
+box[0] ← 1
+cbThroughBox ∈ int ← box[0]
+if True:
+    red_element_count ← 11
+cbAfter ∈ int ← red_element_count × red_bytes_per_element
+raise ValueError("the target must never run")
+"""
+
+expected ∈ list[str] ← [
+    "cbBlue 24 agreement", "cbRed 7 contradiction", "cbSecond 18 agreement",
+    "cbMixed 12 insufficient_evidence", "cbSwapped 28 insufficient_evidence",
+    "cbCrossCall 12 insufficient_evidence", "cbChanged 23 contradiction",
+    "cbLiteral 24 insufficient_evidence", "cbUnknown 30 insufficient_evidence",
+    "cbRed 28 agreement", "cbIndirect ? insufficient_evidence",
+    "cbThroughBox ? insufficient_evidence", "cbAfter ? insufficient_evidence"
+]
+
+with tempfile.TemporaryDirectory() as folder:
+    project ∈ object ← Path(folder)
+    project.joinpath("cases.pi").write_text("from builtins import ValueError\n" + fixture)
+    project.joinpath("helper.c").write_text("int f(void){int packet_buffer = 0; return packet_buffer;}")
+    project.joinpath("invalid.pi").write_text("cbBogus ∈ int ← 'wrong'")
+    for rival in ["", "int g(void){int packet_buffered = 0; return packet_buffered;}"]:
+        project.joinpath("rival.c").write_text(rival)
+        results ∈ list[dict[str, object]] ← replay(str(folder))
+        outcomes ∈ list[str] ← []
+        joined ∈ int ← 0
+        for row in results:
+            name ∈ str ← str(row["name"])
+            require(name != "cbBogus", row)
+            if name.startswith("cb"):
+                outcomes.append(name + " " + str(row.get("actual", "?")) + " " + str(row["status"]))
+                if name in ["cbMixed", "cbCrossCall", "cbSwapped", "cbLiteral", "cbUnknown"]:
+                    require(str(row["inputs"]) == "{}", row)
+                if name == "cbRed":
+                    require(str(json.dumps(row["inputs"], sort_keys=True)) == '{"bytes_per_element": 4, "element_count": 7}', row)
+            if name == "packet_buf":
+                joined ← joined + 1
+                context ∈ str ← str(row["context"])
+                require(str(row["status"]) == "insufficient_evidence" and int(row["actual"]) == 18, row)
+                require("helper.c:1" in context and "scan.pi sha256=" in context, row)
+                if rival:
+                    require("question" in context and "rival.c:1" in context, row)
+                else:
+                    require("suggest packet_buf packet_buffer" in context, row)
+        require(joined == 1 and outcomes == expected, results)
+print("13 labeled stores passed under both vocabulary conditions")
+
+with tempfile.TemporaryDirectory() as directory:
+    files ∈ list[str] ← ["ask", "observe", "probe", "probe_functions", "probe_inputs", "probe_peers", "rhs_names"]
+    for stem in files:
+        file ∈ str ← stem + ".pi"
+        Path(directory).joinpath(file).write_bytes(Path(root).joinpath(file).read_bytes())
+    records ∈ list[dict[str, object]] ← replay(str(directory))
+    observed ∈ list[str] ← []
+    advice ∈ list[str] ← []
+    for item in records:
+        require(str(item["status"]) == "insufficient_evidence", item)
+        if "actual" in item:
+            observed.append(str(item["source"]) + "=" + str(item["actual"]))
+        if "scan.pi sha256=" in str(item):
+            advice.append(str(item["source"]))
+    require(len(records) == 205, len(records))
+    require(observed == ["probe.pi:11=0", "probe.pi:12=0", "probe.pi:43=0", "probe_inputs.pi:84=0",
+                         "probe_peers.pi:62=0", "probe_peers.pi:83=0"], observed)
+    require(advice == ["rhs_names.pi:45", "rhs_names.pi:53"], advice)
+    print("7 RHS modules", len(records), "questions", len(observed), "integers", len(advice), "advice joins")
+
+# Name the assignment after the claim. The called function gets an opaque
+# serial number, with no expected value or verdict in the scanned directory.
+sys.path.insert(0, root + "/tests/hungarian_grounding")
+import fixtures
+
+
+def challenge(case ∈ dict[str, object], context ∈ dict[str, object], serial ∈ str) → str:
+    expressions ∈ dict[str, str] ← {
+        "byte-count": "bytes_per_element \u00d7 element_count", "element-count": "element_count",
+        "row": "linear_index // columns", "column": "linear_index % columns", "index": "linear_index",
+        "WORD": "input_value % 65536", "DWORD": "input_value % 4294967296"
+    }
+    parameters ∈ dict[str, str] ← {"storage": "element_count \u2208 int, bytes_per_element \u2208 int",
+                                 "positions": "linear_index \u2208 int, columns \u2208 int", "integer-width": "input_value \u2208 int"}
+    family ∈ str ← str(context["family"])
+    arguments_text ∈ str ← str(context["a"])
+    if family != "integer-width":
+        arguments_text ← arguments_text + ", " + str(context["b"])
+    declaration ∈ str ← "def f" + serial + "(" + parameters[family] + ") \u2192 int:\n"
+    return declaration + "    return " + expressions[str(case["behavior"])] + "\n" + str(case["name"]) + " \u2208 int \u2190 f" + serial + "(" + arguments_text + ")\n"
+
+
+corpus ∈ dict[str, object] ← fixtures.corpus(root)
+cases ∈ list[dict[str, object]] ← list(corpus["cases"])
+contexts ∈ list[dict[str, object]] ← fixtures.contexts()
+lookup ∈ dict[str, dict[str, object]] ← {}
+for scenario in contexts:
+    lookup[str(scenario["id"])] ← scenario
+with tempfile.TemporaryDirectory() as location:
+    labels ∈ dict[str, dict[str, object]] ← {}
+    for position in range(len(cases)):
+        case ∈ dict[str, object] ← cases[position]
+        filename ∈ str ← "unit" + str(position) + ".pi"
+        labels[filename + ":3"] ← case
+        Path(location).joinpath(filename).write_text(challenge(case, lookup[str(case["context"])], str(position)))
+    checked ∈ list[dict[str, object]] ← replay(str(location))
+    agreements ∈ int ← 0
+    heldout ∈ int ← 0
+    for answer in checked:
+        label ∈ dict[str, object] ← labels.pop(str(answer["source"]))
+        expected_status ∈ str ← "agreement" if label["agrees"] == True else "contradiction"
+        require(str(answer["name"]) == str(label["name"]) and str(answer["status"]) == expected_status, answer)
+        require(int(answer["actual"]) == int(label["expected_value"]), answer)
+        if expected_status == "agreement":
+            agreements ← agreements + 1
+        if str(label["partition"]) == "heldout":
+            heldout ← heldout + 1
+    require(len(checked) == 204 and len(labels) == 0, len(checked))
+    print(len(checked), "values and verdicts correct", agreements, "agreements", heldout, "held out")

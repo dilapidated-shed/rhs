@@ -1,0 +1,164 @@
+"""End-to-end controls through project discovery and the naming exchange."""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import TestCase
+from builtins import list, dict, AssertionError, ValueError
+from discovery import discover
+from project_names import Question, questions, discuss_project
+from exchange import Message
+
+
+def scan(root ∈ object) → dict[str, str]:
+    project ∈ object ← discover(str(root))
+    if project.problems:
+        raise AssertionError(str(project.problems))
+    result ∈ dict[str, str] ← {}
+    items ∈ list[Question] ← questions(project)
+    for item in items:
+        messages ∈ list[Message] ← discuss_project(item.subject)
+        for message in messages:
+            if str(message.advice.kind) in ["suggest", "question", "keep"]:
+                result[item.subject.identifier] ← str(message.advice.kind) + " " + str(message.advice.value)
+    return result
+
+
+class Discovery(TestCase):
+    def test_title_and_visibility(self ∈ Discovery) → None:
+        with tempfile.TemporaryDirectory() as directory:
+            root ∈ object ← Path(directory)
+            root.joinpath("code").mkdir()
+            root.joinpath("code/unit.c").write_text("static int cg_read(void){return 1;} int cg_save(void){return 2;}")
+            root.joinpath("README.md").write_text("# Cheddar Getter")
+            self.assertEqual(scan(root), {"cg_read": "suggest read", "cg_save": "keep cg_save"})
+            root.joinpath("README.md").write_text("# Unrelated Title")
+            self.assertEqual(scan(root), dict())
+
+    def test_competing_initials(self ∈ Discovery) → None:
+        with tempfile.TemporaryDirectory() as directory:
+            root ∈ object ← Path(directory)
+            root.joinpath("README.md").write_text("# Cheddar Getter")
+            root.joinpath("unit.c").write_text("static int cg_read(void){return 1;}")
+            root.joinpath("graph.h").write_text("int call_graph;")
+            self.assertEqual(scan(root), {"cg_read": "question ambiguous"})
+
+    def test_visible_parallel_action(self ∈ Discovery) → None:
+        with tempfile.TemporaryDirectory() as directory:
+            root ∈ object ← Path(directory)
+            root.joinpath("README.md").write_text("# Cheddar Getter")
+            root.joinpath("provider.c").write_text("int dd_read_invoice(void){return 1;}")
+            client ∈ object ← root.joinpath("client.c")
+            client.write_text("static int cg_read_invoice(void){return 2;}")
+            self.assertEqual(scan(root).get("cg_read_invoice"), "suggest read_invoice")
+            client.write_text("static int cg_read_invoice(void){return 2;} int f(void){return dd_read_invoice();}")
+            self.assertEqual(scan(root).get("cg_read_invoice"), "question ambiguous")
+
+    def test_collision(self ∈ Discovery) → None:
+        with tempfile.TemporaryDirectory() as directory:
+            root ∈ object ← Path(directory)
+            root.joinpath("source.c").write_text("void f(void) { int bytes_read; int count = read(fd, p, 3); }")
+            self.assertEqual(scan(root), {"count": "keep count"})
+
+    def test_independent_spelling(self ∈ Discovery) → None:
+        with tempfile.TemporaryDirectory() as directory:
+            root ∈ object ← Path(directory)
+            root.joinpath("one.c").write_text("int f(void){int packet_buf = 0; return packet_buf;}")
+            self.assertEqual(scan(root), dict())
+            root.joinpath("other.c").write_text("int g(void){int packet_buffer = 0; return packet_buffer;}")
+            self.assertEqual(scan(root), {"packet_buf": "suggest packet_buffer"})
+            root.joinpath("rival.c").write_text("int h(void){int packet_buffered = 0; return packet_buffered;}")
+            self.assertEqual(scan(root), {"packet_buf": "question ambiguous"})
+
+    def test_c_operands_and_units(self ∈ Discovery) → None:
+        with tempfile.TemporaryDirectory() as directory:
+            root ∈ object ← Path(directory)
+            root.joinpath("code.c").write_text("""
+int f(void) {
+    int got = fread(data, 1, count, stream);
+    int n = fread(data, 4, count, stream);
+    int len ← getline(&line, &cap, stream);
+    int size = read(fd, p, 3) + 1;
+    return got;
+}""")
+            self.assertEqual(scan(root), {"got": "suggest bytes_read", "n": "suggest items_read", "len": "suggest line_bytes"})
+
+    def test_comments_and_symlinks(self ∈ Discovery) → None:
+        with tempfile.TemporaryDirectory() as directory:
+            root ∈ object ← Path(directory)
+            root.joinpath("real.c").write_text("""
+#define NOISE int n = read(fd, p, 3);
+int f(void) {
+    /* int count = getline(&line, &cap, stream); */
+    puts("int n = read(fd, p, 3);");
+    return 0;
+}""")
+            root.joinpath("alias.c").symlink_to(root.joinpath("real.c"))
+            root.joinpath("nested").symlink_to(root, target_is_directory=True)
+            self.assertEqual(scan(root), dict())
+            self.assertEqual(discover(str(root)).files, 1)
+
+    def test_unreadable(self ∈ Discovery) → None:
+        with tempfile.TemporaryDirectory() as directory:
+            root ∈ object ← Path(directory)
+            self.assertRaisesRegex(ValueError, "no .pi", discover, str(root))
+            root.joinpath("broken.c").write_text("int ghost; /*")
+            root.joinpath("broken.pi").write_text("def broken(")
+            project ∈ object ← discover(str(root))
+            self.assertEqual(len(project.problems), 2)
+            self.assertEqual(project.files, 0)
+            self.assertFalse(project.index.names)
+
+    def test_argument_scope_and_direction(self ∈ Discovery) → None:
+        with tempfile.TemporaryDirectory() as directory:
+            root ∈ object ← Path(directory)
+            file ∈ object ← root.joinpath("unit.pi")
+            source ∈ str ← """
+def handle(sock ∈ object, buf ∈ object) → None:
+    sock.recv_into(buf)
+"""
+            file.write_text(source)
+            self.assertEqual(scan(root), {"buf": "question scope"})
+            file.write_text(source + "    sock.sendall(buf)\n")
+            self.assertEqual(scan(root), {"buf": "question ambiguous"})
+
+    def test_sibling_return(self ∈ Discovery) → None:
+        with tempfile.TemporaryDirectory() as directory:
+            root ∈ object ← Path(directory)
+            root.joinpath("consumer.pi").write_text("""
+import helper
+def inspect(packet ∈ bytes) → str:
+    hash ∈ str ← helper.convert(packet)
+    return hash
+""")
+            self.assertEqual(scan(root), dict())
+            helper ∈ object ← root.joinpath("helper.pi")
+            code ∈ str ← """
+import hashlib
+from builtins import RuntimeError
+raise RuntimeError("must never execute")
+def convert(raw ∈ bytes) → str:
+    return hashlib.sha256(raw).hexdigest()
+"""
+            helper.write_text(code)
+            self.assertEqual(scan(root), {"hash": "suggest packet_sha256"})
+            helper.write_text(code.replace("sha256", "sha512"))
+            self.assertEqual(scan(root), dict())
+            helper.write_text(code.replace("sha256(raw)", "sha256(b'constant')"))
+            self.assertEqual(scan(root), dict())
+
+    def test_literal_and_role(self ∈ Discovery) → None:
+        with tempfile.TemporaryDirectory() as directory:
+            root ∈ object ← Path(directory)
+            root.joinpath("m.pi").write_text("""
+def read_inventory(path ∈ object, fields ∈ dict[str, str]) → None:
+    data ∈ bytes ← path.read_bytes()
+    ref ∈ str ← fields.get("acquisition_ref")
+    print(data, ref)
+""")
+            self.assertEqual(scan(root), {"data": "suggest inventory_bytes", "ref": "suggest acquisition_ref"})
+
+
+suite ∈ object ← unittest.defaultTestLoader.loadTestsFromTestCase(Discovery)
+result ∈ object ← unittest.TextTestRunner(verbosity=2).run(suite)
+if not result.wasSuccessful() or int(result.testsRun) != 11:
+    raise AssertionError("incomplete discovery checks")

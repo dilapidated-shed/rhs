@@ -36,6 +36,10 @@ jobs:
         run: _ithon/ithon tests/hungarian_grounding/test-peers.pi "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/_ithon/ithon"
       - name: Check compiler questions and component disagreements
         run: _ithon/ithon tests/test-ask.pi "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/_ithon/ithon"
+      - name: Check discovery, static stores and compiler evidence
+        run: |
+          _ithon/ithon examples/name_exchange/project-checks.pi
+          _ithon/ithon tests/test-checked-project.pi "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/_ithon/ithon"
       - name: Retain checked source identities
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

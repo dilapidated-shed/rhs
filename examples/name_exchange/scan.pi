@@ -1,0 +1,83 @@
+"""Scan one project, writing advice to stdout and coverage to stderr."""
+import argparse
+import csv
+import sys
+from builtins import list, dict, tuple, sorted, globals
+from typing import Sequence
+from discovery import Project, discover
+from project_names import Question, questions, discuss_project, matching_words
+from exchange import Advice, Fact, Message, Subject
+from context_vectors import readings, words
+
+
+def scan(project ∈ Project, output ∈ object, detailed ∈ bool) → None:
+    output.writerow(["source", "owner", "identifier", "decision", "candidate", "reason", "other_file"])
+    totals ∈ dict[str, int] ← {}
+    items ∈ list[Question] ← questions(project)
+    for item in items:
+        subject ∈ Subject ← item.subject
+        history ∈ list[Message] ← discuss_project(subject)
+        final ∈ Message ← history[-1]
+        decision ∈ str ← final.advice.kind
+        proposed ∈ list[str] ← []
+        reasons ∈ list[str] ← []
+        witnesses ∈ list[str] ← []
+        facts ∈ Sequence[Fact] ← subject.facts
+        for fact in facts:
+            if str(fact.kind) in ["vocabulary", "definition"]:
+                witnesses.append(str(fact.site).split("#").__getitem__(0))
+        for message in history:
+            if str(message.advice.kind) == "reading":
+                proposed.append(message.advice.value)
+                reasons.append(message.advice.reason)
+            if str(message.advice.kind) == "question":
+                decision ← "question"
+                reasons.append(message.advice.reason)
+        if decision == "keep" or decision == "abstain":
+            reasons.append(final.advice.reason)
+        totals[decision] ← int(totals.get(decision, 0)) + 1
+        output.writerow([item.location, item.owner, subject.identifier, decision, " | ".join(proposed),
+                         " | ".join(reasons), " | ".join(witnesses)])
+        if detailed:
+            sys.stderr.write(str(subject) + "\n")
+            for message in history:
+                sys.stderr.write(str(message) + "\n")
+    sys.stderr.write("decisions " + str(totals) + "\n")
+
+
+def explain(project ∈ Project, name ∈ str, output ∈ object) → None:
+    facts ∈ list[Fact] ← [project.title]
+    parts ∈ list[str] ← words(name)
+    for part in parts:
+        if len(part) >= 2:
+            facts.extend(matching_words(project.index, part))
+    output.writerow(["token", "kind", "reading", "coordinates", "sources"])
+    options ∈ list[Advice] ← readings(Subject(name, "query", tuple(facts)))
+    for note in options:
+        output.writerow([note.part, note.kind, note.value, note.features, note.sites])
+
+
+def main() → None:
+    parser ∈ object ← argparse.ArgumentParser(description="Inspect RHS naming evidence in C, headers and Ithon")
+    parser.add_argument("root")
+    parser.add_argument("--explain", metavar="IDENTIFIER", help="show project readings for a spelling")
+    parser.add_argument("--trace", action="store_true", help="show facts and messages on standard error")
+    args ∈ object ← parser.parse_args()
+    project ∈ Project ← discover(args.root)
+    sys.stderr.write(str(project.title) + " indexed=" + str(project.files) + " excluded_entries=" + str(project.ignored)
+                     + " rejected=" + str(len(project.problems)) + " identifiers=" + str(len(project.index.names)) + "\n")
+    problems ∈ list[str] ← list(project.problems)
+    for problem in problems:
+        sys.stderr.write("SKIP " + problem + "\n")
+    if not project.files:
+        sys.exit("no readable supported source")
+    output ∈ object ← csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
+    if args.explain:
+        explain(project, args.explain, output)
+    else:
+        scan(project, output, args.trace)
+
+
+environment ∈ dict[str, object] ← globals()
+if str(environment.get("__name__")) == "__main__":
+    main()

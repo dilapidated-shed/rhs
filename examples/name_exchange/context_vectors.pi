@@ -1,0 +1,139 @@
+"""Presence vectors for readings, then a direction check on proposed names."""
+import keyword
+import re
+from builtins import list, tuple, dict, ValueError
+from typing import Sequence
+from exchange import Fact, Subject, Advice, Message
+
+
+def words(text ∈ str) → list[str]:
+    parts ∈ list[str] ← re.findall(r"[A-Z]+(?=[A-Z][a-z]|[^A-Za-z]|$)|[A-Z]?[a-z]+|[0-9]+", text)
+    result ∈ list[str] ← []
+    for part in parts:
+        result.append(part.lower())
+    return result
+
+
+def initials(terms ∈ list[str]) → str:
+    result ∈ str ← ""
+    for term in terms:
+        result ← result + term[0]
+    return result
+
+
+def direction(method ∈ str) → str:
+    if method in ["recv_into", "readinto"]:
+        return "receive"
+    if method in ["send", "sendall"]:
+        return "send"
+    return ""
+
+
+def candidates(part ∈ str, fact ∈ Fact) → dict[str, str]:
+    matches ∈ dict[str, str] ← {}
+    kind ∈ str ← fact.kind
+    text ∈ str ← fact.value
+    if kind == "argument0" and direction(text) and "buffer".startswith(part):
+        matches["buffer"] ← direction(text)
+    if kind in ["peer", "title", "vocabulary"]:
+        terms ∈ list[str] ← words(text)
+        for term in terms:
+            if term != part and term.startswith(part):
+                matches[term] ← kind + "-prefix"
+        if len(terms) > 1 and initials(terms) == part:
+            matches[" ".join(terms)] ← kind + "-initials"
+    return matches
+
+
+def readings(subject ∈ Subject) → list[Advice]:
+    answers ∈ list[Advice] ← []
+    facts ∈ Sequence[Fact] ← subject.facts
+    seen ∈ list[str] ← []
+    for part in words(subject.identifier):
+        if len(part) < 2 or part in seen:
+            continue
+        seen.append(part)
+        sites ∈ dict[str, list[str]] ← {}
+        axes ∈ dict[str, dict[str, int]] ← {}
+        for fact in facts:
+            found ∈ dict[str, str] ← candidates(part, fact)
+            for meaning in found:
+                if not (meaning in sites):
+                    sites[meaning] ← []
+                    axes[meaning] ← {}
+                sites[meaning].append(fact.site)
+                axes[meaning][found[meaning]] ← 1
+        for meaning in axes:
+            answers.append(Advice("reading", part, meaning, "Context supporting this expansion",
+                                  tuple(sites[meaning]), (), tuple(axes[meaning].items())))
+    if not answers:
+        return [Advice("abstain", subject.identifier, "unknown", "No expansion in the supplied context")]
+    return answers
+
+
+def supported_stem(subject ∈ Subject) → str:
+    """Allow removal only of a leading, unambiguous project abbreviation."""
+    name ∈ str ← subject.identifier
+    parts ∈ list[str] ← words(name)
+    if not parts or not name.isascii() or not name.startswith(parts[0]):
+        return ""
+    if len(parts) == 1:
+        return name
+    prefix ∈ str ← parts[0]
+    options ∈ list[str] ← []
+    title ∈ bool ← False
+    for note in readings(subject):
+        if str(note.kind) == "reading" and str(note.part) == prefix:
+            options.append(note.value)
+            axes ∈ dict[str, int] ← dict(note.features)
+            if "title-initials" in axes:
+                title ← True
+    if title and len(options) == 1:
+        stem ∈ str ← name[len(prefix):]
+        if stem and stem[0].isupper():
+            return str(stem[0].lower()) + stem[1:]
+    return ""
+
+
+def compare_one(subject ∈ Subject, proposal ∈ Message) → Advice:
+    name ∈ str ← subject.identifier
+    candidate ∈ str ← proposal.advice.value
+    stem ∈ str ← supported_stem(subject)
+    facts ∈ Sequence[Fact] ← subject.facts
+    sites ∈ list[str] ← []
+    roles ∈ dict[str, int] ← {}
+    for fact in facts:
+        if str(fact.kind) in ["title", "peer", "argument0", "vocabulary"]:
+            sites.append(fact.site)
+        if str(fact.kind) == "argument0" and direction(fact.value):
+            roles[direction(fact.value)] ← 1
+    result ∈ str ← "review"
+    if str(subject.kind) == "function":
+        if stem == candidate and candidate != name and not keyword.iskeyword(candidate):
+            result ← "stem-preserved"
+        return Advice("comparison", candidate, result, "Check that only the project initials disappeared",
+                      tuple(sites), (proposal.number,))
+    if str(subject.kind) in ["parameter", "variable"] and len(roles) == 1:
+        for role in roles:
+            if len(stem) >= 2 and "buffer".startswith(stem) and candidate == role + "Buffer":
+                result ← "role-matches"
+    return Advice("comparison", candidate, result, "Check both the buffer and its direction",
+                  tuple(sites), (proposal.number,), tuple(roles.items()))
+
+
+def compare(subject ∈ Subject, history ∈ Sequence[Message]) → list[Advice]:
+    answers ∈ list[Advice] ← []
+    for message in history:
+        if str(message.advice.kind) == "proposal":
+            answers.append(compare_one(subject, message))
+    if not answers:
+        return [Advice("abstain", subject.identifier, "unknown", "No proposal to compare")]
+    return answers
+
+
+def vector(task ∈ str, subject ∈ Subject, history ∈ Sequence[Message]) → list[Advice]:
+    if task == "expand":
+        return readings(subject)
+    if task == "compare":
+        return compare(subject, history)
+    raise ValueError("unknown vector task")
