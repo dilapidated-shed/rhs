@@ -3,7 +3,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
-from builtins import list, dict, ValueError
+from builtins import list, dict, ValueError, RecursionError
 import ask
 
 
@@ -11,12 +11,31 @@ def count(totals ∈ dict[str, int], key ∈ str) → None:
     totals[key] ← int(totals.get(key, 0)) + 1
 
 
+def records(payload ∈ str) → list[str]:
+    # Unicode separators inside a JSON string are ordinary data.
+    lines ∈ list[str] ← payload.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def validate(questions ∈ list[str]) → None:
+    for index in range(len(questions)):
+        location ∈ str ← "review input line " + str(index + 1) + ": "
+        try:
+            question ∈ dict[str, object] ← ask.read_question(questions[index].encode("utf-8"))
+        except (ValueError, RecursionError) as error:
+            sys.exit(location + "expected a v1 question: " + str(error))
+        if question.get("opinions"):
+            sys.exit(location + "expected a fresh question without prior opinions")
+
+
 def consult(questions ∈ list[str], component ∈ str, command ∈ list[str]) → list[str]:
     payload ∈ str ← "\n".join(questions)
     if questions:
         payload ← payload + "\n"
     process ∈ object ← subprocess.run(command, input=payload, stdout=subprocess.PIPE, text=True, check=True)
-    proposed ∈ list[str] ← process.stdout.splitlines()
+    proposed ∈ list[str] ← records(process.stdout)
     if len(proposed) != len(questions):
         raise ValueError("expected one reply per question from " + component)
     for index in range(len(questions)):
@@ -24,19 +43,43 @@ def consult(questions ∈ list[str], component ∈ str, command ∈ list[str]) �
     return proposed
 
 
+def warning(reply ∈ dict[str, object], question ∈ dict[str, object], opinions ∈ list[dict[str, str]]) → None:
+    status ∈ str ← str(reply["status"])
+    flag ∈ bool ← status == "contradiction"
+    votes ∈ list[str] ← ["rule=" + status]
+    for opinion in opinions:
+        votes.append(opinion["component"] + "=" + opinion["status"])
+        if opinion["status"] == "contradiction":
+            flag ← True
+    if not flag:
+        return
+    if reply["conflict"]:
+        votes.append("conflict")
+    rule ∈ dict[str, str] ← dict(reply["rule"])
+    observed ∈ str ← str(question.get("actual", "unavailable"))
+    if rule["expected"]:
+        observed ← observed + ", rule expected " + rule["expected"]
+    site ∈ str ← str(json.dumps(question["source"])) + " " + str(json.dumps(question["name"]))
+    print(site + " " + str(json.dumps(question["inputs"], sort_keys=True)) + " returned " + observed + " | " + str(" ".join(votes)))
+
+
 def review(arguments ∈ list[str]) → None:
+    warnings ∈ bool ← len(arguments) >= 2 and arguments[1] == "--warnings"
+    if warnings:
+        arguments.pop(1)
     if len(arguments) < 3 or len(arguments) > 5:
-        raise ValueError("expected review.pi ITHON PROJECT_OR_DASH [TRAINING.tsv [NEW_MODEL_DIRECTORY]]")
+        raise ValueError("expected review.pi [--warnings] ITHON PROJECT_OR_DASH [TRAINING.tsv [NEW_MODEL_DIRECTORY]]")
     root ∈ str ← str(Path(arguments[0]).resolve().parent)
     ithon ∈ str ← arguments[1]
     project ∈ str ← arguments[2]
     training ∈ str ← arguments[3] if len(arguments) > 3 else root + "/examples/conventions.tsv"
     if project == "-":
-        lines ∈ list[str] ← sys.stdin.read().splitlines()
+        lines ∈ list[str] ← records(sys.stdin.read())
     else:
         driver ∈ list[str] ← [ithon, root + "/examples/checked-project.pi", project]
         scan ∈ object ← subprocess.run(driver, text=True, stdout=subprocess.PIPE, check=True)
-        lines ← scan.stdout.splitlines()
+        lines ← records(scan.stdout)
+    validate(lines)
     for component in ["vector", "cart"]:
         lines ← consult(lines, component, [ithon, root + "/opinion.pi", component, training])
     if len(arguments) == 5:
@@ -53,7 +96,10 @@ def review(arguments ∈ list[str]) → None:
         opinions ∈ list[dict[str, str]] ← list(question["opinions"])
         for opinion in opinions:
             count(totals, opinion["component"] + "/" + opinion["status"])
-        print(json.dumps(reply))
+        if warnings:
+            warning(reply, question, opinions)
+        else:
+            print(json.dumps(reply))
     sys.stderr.write(str(json.dumps(totals, sort_keys=True)) + "\n")
 
 

@@ -33,6 +33,14 @@ observations. Each shows which examples led to its answer. You can change
 the examples and see disagreements with the fixed rule. A third, optional
 adviser runs Qwen on just the name, inputs and observed result.
 
+To [record a trusted run](docs/advisers.md#record-a-trusted-run) and see
+only the warnings, use a fresh output path and the pinned Ithon checkout.
+
+```text
+../ithon/ithon record.pi returns.jsonl examples/buffer.pi
+../ithon/ithon review.pi --warnings ../ithon/ithon - < returns.jsonl
+```
+
 ## First test cases
 
 - `tests/hungarian_notation/` is the smallest controlled naming experiment: the

@@ -5,6 +5,10 @@ def coordinates(family ∈ str, a ∈ int, b ∈ int, actual ∈ int) → dict[s
     for number in [a, b, actual]:
         if int(abs(number).bit_length()) > 256:
             raise ValueError("outside the 256-bit observation domain")
+    if family == "scalar" and b == 0:
+        sign ∈ int ← int(a > 0) - int(a < 0)
+        return {"sign": int(actual == sign), "absolute": int(actual == int(abs(a))),
+                "square": int(actual == a × a), "cube": int(actual == a × a × a)}
     if family == "integer-width" and b == 0:
         return {"low16": int(actual == a % 65536), "low32": int(actual == a % 4294967296)}
     if a < 0 or b <= 0:
@@ -24,6 +28,8 @@ def observation(question ∈ dict[str, object]) → tuple[str, dict[str, int]]:
         return "storage", coordinates("storage", inputs["element_count"], inputs["bytes_per_element"], actual)
     if len(inputs) == 2 and "linear_index" in inputs and "columns" in inputs:
         return "positions", coordinates("positions", inputs["linear_index"], inputs["columns"], actual)
+    if len(inputs) == 1 and "value" in inputs:
+        return "scalar", coordinates("scalar", inputs["value"], 0, actual)
     if len(inputs) == 1 and "input_value" in inputs:
         return "integer-width", coordinates("integer-width", inputs["input_value"], 0, actual)
     raise ValueError("missing, mixed or unsupported input roles")
