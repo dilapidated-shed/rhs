@@ -1,0 +1,272 @@
+"""Record a trusted program once, then review the saved observations."""
+import hashlib
+import json
+import subprocess
+import sys
+import tempfile
+from builtins import AssertionError, dict, list
+from pathlib import Path
+
+arguments ∈ list[str] ← list(sys.argv)
+root ∈ str ← arguments[1]
+ithon ∈ str ← arguments[2]
+sys.path.insert(0, root)
+import ask
+
+unknown ∈ str ← "insufficient_evidence"
+
+
+def require(ok ∈ bool, detail ∈ object) → None:
+    if not ok:
+        raise AssertionError(str(detail))
+
+
+def invoke(folder ∈ str, destination ∈ str, program ∈ str, args ∈ list[str], include ∈ str) → object:
+    command ∈ list[str] ← [ithon, root + "/record.pi"]
+    if include:
+        command.extend(["--include", include])
+    command.extend([destination, program])
+    command.extend(args)
+    return subprocess.run(command, cwd=folder, capture_output=True, text=True, timeout=20)
+
+
+def review(path ∈ str, programs ∈ list[str]) → list[dict[str, object]]:
+    digests ∈ dict[str, str] ← {}
+    for program in programs:
+        digests[program] ← hashlib.sha256(Path(program).read_bytes()).hexdigest()
+    data ∈ str ← Path(path).read_text()
+    lines ∈ list[str] ← data.splitlines()
+    count ∈ int ← len(lines)
+    process ∈ object ← subprocess.run([ithon, root + "/review.pi", ithon, "-"], input=data,
+                                    text=True, capture_output=True, timeout=30)
+    replies ∈ list[str] ← process.stdout.splitlines()
+    require(int(process.returncode) == 0 and len(replies) == count, process.stderr)
+    results ∈ list[dict[str, object]] ← []
+    seen ∈ dict[str, bool] ← {}
+    for index in range(count):
+        original ∈ dict[str, object] ← ask.read_question(lines[index].encode("utf-8"))
+        identity ∈ str ← str(original["id"])
+        require(not (identity in seen), original)
+        seen[identity] ← True
+        location ∈ list[str] ← str(original["source"]).rsplit(":", 1)
+        require(location[0] in digests and int(location[1]) > 0, original)
+        sources ∈ list[str] ← []
+        context ∈ list[dict[str, str]] ← list(original["context"])
+        for item in context:
+            sources.append(item["source"])
+        require(digests[location[0]] in str(sources), context)
+        reply ∈ dict[str, object] ← json.loads(replies[index])
+        require(str(reply["id"]) == identity, reply)
+        question ∈ dict[str, object] ← dict(reply["question"])
+        question.pop("opinions")
+        require(str(json.dumps(question, sort_keys=True)) == str(json.dumps(original, sort_keys=True)), reply)
+        results.append(reply)
+    return results
+
+
+def check(reply ∈ dict[str, object], source ∈ str, name ∈ str, inputs ∈ dict[str, int],
+          actual ∈ str, rule ∈ str, advisers ∈ str) → None:
+    question ∈ dict[str, object] ← dict(reply["question"])
+    require(str(question["source"]) == source and str(question["name"]) == name, question)
+    require(str(json.dumps(question["inputs"], sort_keys=True)) == str(json.dumps(inputs, sort_keys=True)), question)
+    require(str(question.get("actual", "unavailable")) == actual, question)
+    require(str(reply["status"]) == rule, reply)
+    opinions ∈ list[dict[str, str]] ← list(question["opinions"])
+    require(len(opinions) == 2 and opinions[0]["component"] == "vector" and opinions[1]["component"] == "cart", reply)
+    if advisers:
+        require(reply["conflict"] == False, reply)
+        for opinion in opinions:
+            require(opinion["status"] == advisers, opinion)
+
+
+def buffer_example(folder ∈ str) → None:
+    path ∈ str ← root + "/examples/buffer.pi"
+    output ∈ str ← folder + "/buffer.jsonl"
+    process ∈ object ← invoke(folder, output, path, [], "")
+    require(int(process.returncode) == 0 and str(process.stdout) == "7 7\n7 7\n" and str(process.stderr) == "", process)
+    rows ∈ list[dict[str, object]] ← review(output, [path])
+    require(len(rows) == 4, rows)
+    narrow ∈ dict[str, int] ← {"element_count": 7, "bytes_per_element": 1}
+    wide ∈ dict[str, int] ← {"element_count": 7, "bytes_per_element": 4}
+    check(rows[0], path + ":3", "cbBuffer", narrow, "7", "agreement", unknown)
+    check(rows[1], path + ":8", "store", narrow, "unavailable", unknown, unknown)
+    check(rows[2], path + ":3", "cbBuffer", wide, "7", "contradiction", "contradiction")
+    check(rows[3], path + ":8", "store", wide, "unavailable", unknown, unknown)
+    warnings ∈ object ← subprocess.run([ithon, root + "/review.pi", "--warnings", ithon, "-"],
+                                     input=Path(output).read_text(), text=True, capture_output=True, timeout=15)
+    lines ∈ list[str] ← warnings.stdout.splitlines()
+    require(int(warnings.returncode) == 0 and len(lines) == 1, warnings)
+    require("cbBuffer" in lines[0] and "returned 7, rule expected 28" in lines[0], lines)
+    require("vector=contradiction cart=contradiction" in lines[0], lines)
+
+
+fixture ∈ str ← """import sys
+from builtins import ValueError
+from pathlib import Path
+columns ∈ int ← 5
+def qx_buffer(element_count ∈ int, bytes_per_element ∈ int) → int:
+    if element_count < 0:
+        raise ValueError("negative")
+    result ∈ int ← element_count
+    element_count ← 0
+    bytes_per_element ← columns
+    with Path("effects").open("a") as log:
+        log.write("called")
+    return result
+def flag(value ∈ int, enabled ∈ bool, items ∈ list[int], big ∈ int) → bool:
+    items.append(value)
+    return enabled
+def identity(x ∈ int) → int:
+    return x
+args ∈ list[str] ← sys.argv
+print(args[0], args[1], args[2])
+print("program diagnostic", file=sys.stderr)
+try:
+    qx_buffer(-1, 4)
+except ValueError:
+    for width in [1, 4, 4]:
+        print(qx_buffer(7, width))
+flag(9, True, [3], 2 ** 256)
+identity(-(2 ** 256 - 1))
+identity(2 ** 256)
+"""
+
+
+def repeated_calls(folder ∈ str) → None:
+    path ∈ str ← folder + "/with spaces.pi"
+    output ∈ str ← folder + "/recorded returns.jsonl"
+    Path(path).write_text(fixture)
+    process ∈ object ← invoke(folder, output, path, ["two words", "--flag"], "")
+    require(int(process.returncode) == 0 and str(process.stderr) == "program diagnostic\n", process)
+    require(str(process.stdout) == path + " two words --flag\n7\n7\n7\n", process)
+    rows ∈ list[dict[str, object]] ← review(output, [path])
+    require(len(rows) == 6, rows)
+    for index in range(3):
+        width ∈ int ← 1 if index == 0 else 4
+        status ∈ str ← unknown if index == 0 else "contradiction"
+        check(rows[index], path + ":13", "qx_buffer", {"element_count": 7, "bytes_per_element": width}, "7", unknown, status)
+    check(rows[3], path + ":16", "flag", {"value": 9}, "unavailable", unknown, unknown)
+    limit ∈ int ← -(2 ** 256 - 1)
+    check(rows[4], path + ":18", "identity", {"x": limit}, str(limit), unknown, unknown)
+    check(rows[5], path + ":18", "identity", {}, "unavailable", unknown, unknown)
+    require(str(Path(folder + "/effects").read_text()) == "calledcalledcalled", "repeated or missing side effect")
+
+
+def errors(folder ∈ str) → None:
+    path ∈ str ← folder + "/exit.pi"
+    output ∈ str ← folder + "/uncommitted.jsonl"
+    Path(path).write_text("""import sys
+def echo(x ∈ int) → int:
+    return x
+print(echo(12))
+sys.exit(17)
+""")
+    failed ∈ object ← invoke(folder, output, path, [], "")
+    require(int(failed.returncode) == 17 and str(failed.stdout) == "12\n", failed)
+    require(not Path(output).exists(), "failed program left a partial recording")
+    Path(output).write_text("original data\n")
+    refused ∈ object ← invoke(folder, output, root + "/examples/buffer.pi", [], "")
+    require(int(refused.returncode) != 0 and str(Path(output).read_text()) == "original data\n", refused)
+    source ∈ str ← Path(path).read_text()
+    for code in ["0", "None"]:
+        successful ∈ str ← folder + "/successful-" + code + ".jsonl"
+        Path(path).write_text(source.replace("sys.exit(17)", "sys.exit(" + code + ")"))
+        finished ∈ object ← invoke(folder, successful, path, [], "")
+        require(int(finished.returncode) == 0 and str(finished.stdout) == "12\n", finished)
+        require(Path(successful).is_file(), "zero exit status without a recording")
+        rows ∈ list[dict[str, object]] ← review(successful, [path])
+        require(len(rows) == 1, rows)
+        check(rows[0], path + ":3", "echo", {"x": 12}, "12", unknown, unknown)
+    # A destination can also appear between starting and publishing.
+    late ∈ str ← folder + "/late.jsonl"
+    Path(path).write_text('from pathlib import Path\nPath("late.jsonl").write_text("owned")\n')
+    collision ∈ object ← invoke(folder, late, path, [], "")
+    require(int(collision.returncode) != 0 and str(Path(late).read_text()) == "owned", collision)
+
+
+def included_returns(folder ∈ str) → None:
+    base ∈ str ← root + "/examples/autogenerated/behavior-evaluation/"
+    main ∈ str ← base + "test-relations.pi"
+    module ∈ str ← base + "hyperplanes.pi"
+    output ∈ str ← folder + "/relations.jsonl"
+    plain ∈ object ← invoke(folder, output, main, ["selftest"], "")
+    require(int(plain.returncode) == 0 and "PASS exact relations" in str(plain.stdout), plain)
+    baseline ∈ list[dict[str, object]] ← review(output, [main])
+    require(len(baseline) > 0, plain)
+    output ← folder + "/with-module.jsonl"
+    traced ∈ object ← invoke(folder, output, main, ["selftest"], module)
+    require(int(traced.returncode) == 0 and str(traced.stdout) == str(plain.stdout), traced)
+    rows ∈ list[dict[str, object]] ← review(output, [main, module])
+    primary ∈ int ← 0
+    calls ∈ dict[str, int] ← {}
+    values ∈ list[int] ← []
+    for row in rows:
+        question ∈ dict[str, object] ← dict(row["question"])
+        if str(question["source"]).startswith(main + ":"):
+            primary ← primary + 1
+            continue
+        name ∈ str ← str(question["name"])
+        calls[name] ← int(calls.get(name, 0)) + 1
+        if name == "sign":
+            inputs ∈ dict[str, int] ← dict(question["inputs"])
+            value ∈ int ← inputs["value"]
+            values.append(value)
+            location ∈ str ← str(question["source"])
+            expected ∈ str ← unknown if value in [-1, 0, 1] else "agreement"
+            check(row, location, "sign", {"value": value}, str(int(value > 0) - int(value < 0)), "agreement", expected)
+    print("test-relations returns", primary, "hyperplanes", calls, "total", len(rows))
+    require(primary == len(baseline), primary)
+    # Cover the origin, both signs and magnitudes beyond one without fixing
+    # the number of calls as the relation tests grow.
+    require(0 in values and -2 in values and 25 in values, values)
+    # Even identical bytes with the same basename at another path were not imported.
+    other ∈ str ← folder + "/hyperplanes.pi"
+    Path(other).write_bytes(Path(module).read_bytes())
+    for unused in [other, folder + "/missing.pi"]:
+        output ← folder + "/rejected.jsonl"
+        failed ∈ object ← invoke(folder, output, main, ["selftest"], unused)
+        require(int(failed.returncode) != 0 and not Path(output).exists(), failed)
+        if unused == other:
+            require(str(failed.stdout) == str(plain.stdout) and "no checked import" in str(failed.stderr), failed)
+        else:
+            require(str(failed.stdout) == "" and "missing.pi" in str(failed.stderr), failed)
+
+
+def import_controls(folder ∈ str) → None:
+    path ∈ str ← folder + "/fallback.pi"
+    module ∈ str ← folder + "/optional.pi"
+    output ∈ str ← folder + "/uncaptured.jsonl"
+    Path(module).write_text('value \u2208 int \u2190 "not an integer"\n')
+    Path(path).write_text("""from builtins import SyntaxError, type
+try:
+    import optional
+except SyntaxError as error:
+    print(type(error).__name__)
+""")
+    failed ∈ object ← invoke(folder, output, path, [], module)
+    require(str(failed.stdout) == "StaticTypeError\n", failed)
+    require(int(failed.returncode) != 0 and "no checked import" in str(failed.stderr) and not Path(output).exists(), failed)
+
+    # The identity must follow the bytes compiled, even when the file is
+    # replaced between import and execution of its first function.
+    Path(module).write_text("def copy(x \u2208 int) \u2192 int:\n    return x\n")
+    checksum ∈ str ← hashlib.sha256(Path(module).read_bytes()).hexdigest()
+    Path(path).write_text("""import optional
+from pathlib import Path
+Path("optional.pi").write_text("changed")
+print(optional.copy(31))
+""")
+    changed ∈ object ← invoke(folder, output, path, [], module)
+    require(int(changed.returncode) == 0 and str(changed.stdout) == "31\n" and str(Path(module).read_text()) == "changed", changed)
+    question ∈ dict[str, object] ← ask.read_question(Path(output).read_bytes())
+    require(str(question["source"]) == module + ":2" and int(question["actual"]) == 31, question)
+    require(checksum in str(question["context"]), question)
+
+
+with tempfile.TemporaryDirectory() as directory:
+    buffer_example(str(directory))
+    repeated_calls(str(directory))
+    included_returns(str(directory))
+    import_controls(str(directory))
+    errors(str(directory))
+print("PASS entry snapshots, repeated calls, bounded integers, included sign, program I/O and exit controls")

@@ -1,0 +1,124 @@
+"""Opt-in v1 compiler peer. Run with a fresh evidence directory and JSONL stdin."""
+import hashlib
+import json
+import sys
+from builtins import Exception, ValueError, dict, globals, list
+from pathlib import Path
+from typing import Callable
+import ask
+
+MODEL ∈ str ← "Qwen/Qwen2.5-Coder-1.5B-Instruct"
+REVISION ∈ str ← "2e1fd397ee46e1388853d2af2c993145b0f1098a"
+SYSTEM ∈ str ← "Does the observed integer (actual) match what the program name promises for these inputs? Consider Systems Hungarian and plain English names. If meaning or evidence is unclear, answer UNKNOWN. Reply with exactly one word: AGREEMENT, CONTRADICTION, or UNKNOWN."
+
+def digest(text ∈ str) → str:
+    return str(hashlib.sha256(text.encode("utf-8")).hexdigest())
+
+def observation(question ∈ dict[str, object]) → str:
+    """Only identifying names and measured integers enter the model prompt."""
+    inputs ∈ dict[str, int] ← dict(question["inputs"])
+    name ∈ str ← str(question["name"])
+    if "unavailable" in question or not inputs or not name.isidentifier():
+        return ""
+    for key in inputs:
+        if not key.isidentifier():
+            return ""
+    return str(json.dumps(dict(name=name, inputs=inputs, actual=question["actual"]), sort_keys=True))
+
+def classify(response ∈ str) → str:
+    token ∈ str ← response.strip()
+    if token in ["AGREEMENT", "CONTRADICTION", "UNKNOWN"]:
+        return token
+    return "PARSE_FAILURE"
+
+def contribute(question ∈ dict[str, object], generate ∈ Callable[[str], dict[str, object]], log ∈ object) → None:
+    empty ∈ list[object] ← []
+    prior ∈ list[object] ← list(question.get("opinions", empty))
+    for item in prior:
+        if str(item.get("component")) == "language_model":
+            raise ValueError("question already has a language_model opinion")
+    material ∈ str ← observation(question)
+    record ∈ dict[str, object] ← dict(request_sha256=digest(str(json.dumps(question, sort_keys=True))), observation=material)
+    decision ∈ str ← "SKIPPED"
+    if material:
+        record.update(generate(material))
+        decision ← classify(str(record["response"]))
+    record["decision"] ← decision
+    row ∈ str ← json.dumps(record, sort_keys=True)
+    log.write(row + "\n")
+    log.flush()
+    statuses ∈ dict[str, str] ← {"AGREEMENT": "agreement", "CONTRADICTION": "contradiction", "UNKNOWN": "insufficient_evidence", "PARSE_FAILURE": "insufficient_evidence", "SKIPPED": "insufficient_evidence"}
+    evidence ∈ str ← "model reply " + decision
+    if decision == "SKIPPED":
+        evidence ← "no inference without an integer result, inputs and identifier names"
+    if decision == "PARSE_FAILURE":
+        evidence ← "unrecognized model reply"
+    source ∈ str ← MODEL + "@" + REVISION + "#sha256=" + digest(row)
+    prior.append(dict(component="language_model", status=statuses[decision], evidence=evidence, source=source))
+    question["opinions"] ← prior
+
+def load(folder ∈ Path) → dict[str, object]:
+    import torch
+    import transformers
+    import huggingface_hub
+    from huggingface_hub import HfApi
+    from transformers import AutoTokenizer, AutoModelForCausalLM
+    if str(torch.__version__) != "2.5.1+cpu" or str(transformers.__version__) != "4.46.3":
+        raise ValueError("expected Cat Food rhs-evaluation model-runtime versions")
+    api ∈ object ← HfApi()
+    if str(api.model_info(MODEL, revision=REVISION).sha) != REVISION:
+        raise ValueError("resolved Qwen revision differs from the pinned commit")
+    torch.set_num_threads(2)
+    torch.manual_seed(1701)
+    tokenizer ∈ object ← AutoTokenizer.from_pretrained(MODEL, revision=REVISION, trust_remote_code=False)
+    model ∈ object ← AutoModelForCausalLM.from_pretrained(MODEL, revision=REVISION, torch_dtype=torch.float32, attn_implementation="eager", use_safetensors=True, trust_remote_code=False)
+    model.eval()
+    if str(model.config._commit_hash) != REVISION or str(model.device) != "cpu":
+        raise ValueError("unexpected model revision or device")
+    identity ∈ dict[str, object] ← dict(model=MODEL, revision=REVISION, system=SYSTEM, torch=torch.__version__, transformers=transformers.__version__, huggingface_hub=huggingface_hub.__version__, device="cpu", dtype=str(model.dtype), threads=2, seed=1701, attention="eager", do_sample=False, max_new_tokens=16, max_input_tokens=4096, truncation=False)
+    folder.joinpath("identity.json").write_text(str(json.dumps(identity, indent=2)) + "\n")
+    folder.joinpath("configuration.json").write_text(model.config.to_json_string())
+    folder.joinpath("chat-template.txt").write_text(tokenizer.chat_template)
+    return dict(model=model, tokenizer=tokenizer)
+
+def infer(material ∈ str, runtime ∈ dict[str, object]) → dict[str, object]:
+    import torch
+    tokenizer ∈ object ← runtime["tokenizer"]
+    model ∈ object ← runtime["model"]
+    messages ∈ list[dict[str, str]] ← [{"role": "system", "content": SYSTEM}, {"role": "user", "content": material}]
+    prompt ∈ str ← tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+    encoded ∈ dict[str, object] ← tokenizer.batch_encode_plus([prompt], return_tensors="pt", truncation=False)
+    input_ids ∈ object ← encoded["input_ids"]
+    length ∈ int ← input_ids.size(-1)
+    if length > 4096:
+        raise ValueError("input exceeds 4096 tokens, truncation forbidden")
+    with torch.inference_mode():
+        generated ∈ object ← model.generate(**encoded, max_new_tokens=16, do_sample=False, pad_token_id=tokenizer.eos_token_id)
+    total ∈ int ← generated.size(-1)
+    output_ids ∈ object ← generated.select(0, 0).narrow(0, length, total - length)
+    response ∈ str ← tokenizer.decode(output_ids, skip_special_tokens=True)
+    return dict(prompt=prompt, input_token_ids=input_ids.select(0, 0).tolist(), response_token_ids=output_ids.tolist(), response=response)
+
+def run(folder ∈ Path) → None:
+    runtime ∈ dict[str, object] ← {}
+    def generate(material ∈ str) → dict[str, object]:
+        if not runtime:
+            runtime.update(load(folder))
+        return infer(material, runtime)
+    with folder.joinpath("observations.jsonl").open("w", encoding="utf-8") as log:
+        def append(question ∈ dict[str, object]) → None:
+            contribute(question, generate, log)
+        ask.relay(append)
+
+namespace ∈ dict[str, object] ← globals()
+if str(namespace.get("__name__")) == "__main__":
+    arguments ∈ list[str] ← list(sys.argv)
+    if len(arguments) != 2:
+        raise ValueError("expected language_model.pi NEW_EVIDENCE_DIRECTORY")
+    directory ∈ Path ← Path(arguments[1])
+    directory.mkdir(parents=True, exist_ok=False)
+    try:
+        run(directory)
+    except Exception as error:
+        directory.joinpath("failure.txt").write_text(str(error) + "\n")
+        raise

@@ -1,0 +1,146 @@
+"""Fit on three public contexts. Grade v1 opinions on six disjoint contexts."""
+import hashlib
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from builtins import AssertionError, list, dict
+import fixtures
+
+arguments ∈ list[str] ← list(sys.argv)
+root ∈ str ← arguments[1]
+ithon ∈ str ← arguments[2]
+sys.path.insert(0, root)
+import ask
+
+def require(condition ∈ bool, message ∈ str) → None:
+    if not condition:
+        raise AssertionError(message)
+
+def spellings(case ∈ dict[str, object], opaque ∈ dict[str, str]) → dict[str, str]:
+    name ∈ str ← str(case["name"])
+    if case["form"] == "full-word":
+        return {"full-word": name}
+    stem ∈ str ← str(case["stem"])
+    forms ∈ dict[str, str] ← {"abbreviated": name, "nonsense": opaque[str(case["claim"])] + stem}
+    if case["partition"] == "heldout":
+        forms["snake_case"] ← name[:-len(stem)] + "_" + str(stem.lower())
+    return forms
+
+def inputs(context ∈ dict[str, object]) → dict[str, int]:
+    a ∈ int ← int(context["a"])
+    b ∈ int ← int(context["b"])
+    if context["family"] == "storage":
+        return {"element_count": a, "bytes_per_element": b}
+    if context["family"] == "positions":
+        return {"linear_index": a, "columns": b}
+    require(context["family"] == "integer-width" and b == 0, "unexpected fixture inputs")
+    return {"input_value": a}
+
+def packet(name ∈ str, context ∈ dict[str, object], actual ∈ int) → str:
+    # Keep the label, computation, spelling condition and partition in this
+    # process. The ID is derived solely from the visible observation.
+    question ∈ dict[str, object] ← dict(version=1, name=name, inputs=inputs(context), actual=actual,
+                                       source="tests/hungarian_grounding/fixtures.pi")
+    visible ∈ str ← json.dumps(question, sort_keys=True)
+    question["id"] ← hashlib.sha256(visible.encode("utf-8")).hexdigest()
+    return str(json.dumps(question, sort_keys=True))
+
+def prepare(training ∈ str, withhold ∈ bool) → dict[str, dict[str, str]]:
+    corpus ∈ dict[str, object] ← fixtures.corpus(root)
+    kinds ∈ list[dict[str, str]] ← list(corpus["primitives"])
+    cases ∈ list[dict[str, object]] ← list(corpus["cases"])
+    contexts ∈ list[dict[str, object]] ← list(corpus["contexts"])
+    opaque ∈ dict[str, str] ← {}
+    lookup ∈ dict[str, dict[str, object]] ← {}
+    for kind in kinds:
+        opaque[kind["facet"]] ← kind["nonsense"]
+    for context in contexts:
+        lookup[str(context["id"])] ← context
+    examples ∈ list[str] ← ["name\tfamily\ta\tb\tactual\tlabel"]
+    heldout ∈ dict[str, dict[str, str]] ← {}
+    partitions ∈ dict[str, str] ← {}
+    for case in cases:
+        context ← lookup[str(case["context"])]
+        partition ∈ str ← str(context["partition"])
+        stem ∈ str ← str(case["stem"])
+        require(partition == case["partition"] and str(partitions.get(stem, partition)) == partition, "context leakage " + stem)
+        partitions[stem] ← partition
+        actual ∈ int ← int(case["expected_value"])
+        label ∈ str ← "agreement" if case["agrees"] == True else "contradiction"
+        withheld ∈ bool ← withhold and case["claim"] == "element-count"
+        forms ∈ dict[str, str] ← spellings(case, opaque)
+        for form in forms:
+            name ∈ str ← forms[form]
+            if partition == "train":
+                # Keep element-count computations under byte-count claims.
+                # Only the names whose meaning is withheld disappear.
+                if not withheld:
+                    fields ∈ list[str] ← [name, str(context["family"]), str(context["a"]), str(context["b"]), str(actual), label]
+                    examples.append("\t".join(fields))
+            else:
+                require(partition == "heldout", "unknown partition")
+                line ∈ str ← packet(name, context, actual)
+                require(not heldout.__contains__(line), "duplicate observation " + name)
+                heldout[line] ← {"form": form, "expected": "insufficient_evidence" if withheld else label}
+    count ∈ int ← 90 if withhold else 102
+    require(len(examples) == count + 1 and len(heldout) == 272, "changed training or test denominator")
+    Path(training).write_text(str("\n".join(examples)) + "\n")
+    print("training rows", count, "withheld element-count names", withhold)
+    return heldout
+
+def assess(component ∈ str, training ∈ str, packets ∈ list[str]) → list[str]:
+    command ∈ list[str] ← [ithon, root + "/opinion.pi", component, training]
+    digest ∈ str ← hashlib.sha256(Path(training).read_bytes()).hexdigest()
+    payload ∈ str ← str("\n".join(packets)) + "\n"
+    process ∈ object ← subprocess.run(command, input=payload, text=True, capture_output=True, timeout=30)
+    require(int(process.returncode) == 0, str(process.stderr))
+    replies ∈ list[str] ← process.stdout.splitlines()
+    require(len(replies) == len(packets), "opinion line count")
+    statuses ∈ list[str] ← []
+    for index in range(len(packets)):
+        ask.verify_contribution(packets[index], replies[index], component)
+        reply ∈ dict[str, object] ← ask.read_question(replies[index].encode("utf-8"))
+        opinions ∈ list[dict[str, str]] ← list(reply["opinions"])
+        require(digest in opinions[0]["source"], "opinion refers to a different training set")
+        statuses.append(opinions[0]["status"])
+    return statuses
+
+def grade(component ∈ str, heldout ∈ dict[str, dict[str, str]], withhold ∈ bool, statuses ∈ list[str]) → list[str]:
+    packets ∈ list[str] ← list(heldout.keys())
+    failures ∈ list[str] ← []
+    required ∈ dict[str, int] ← {"agreement": 28, "contradiction": 40, "insufficient_evidence": 0}
+    if withhold:
+        required ← {"agreement": 24, "contradiction": 36, "insufficient_evidence": 8}
+    for form in ["abbreviated", "full-word", "nonsense", "snake_case"]:
+        totals ∈ dict[str, int] ← {"agreement": 0, "contradiction": 0, "insufficient_evidence": 0}
+        correct ∈ int ← 0
+        for index in range(len(packets)):
+            row ∈ dict[str, str] ← heldout[packets[index]]
+            if row["form"] != form:
+                continue
+            expected ∈ str ← row["expected"]
+            totals[expected] ← totals[expected] + 1
+            if statuses[index] == expected:
+                correct ← correct + 1
+            else:
+                failures.append(component + " " + packets[index] + " expected " + expected + ", got " + statuses[index])
+        require(totals == required, "changed class denominators for " + form)
+        print(component, form, str(correct) + "/68", "expected", totals)
+    return failures
+
+with tempfile.TemporaryDirectory() as folder:
+    training ∈ str ← str(folder) + "/training.tsv"
+    failures ∈ list[str] ← []
+    packets ∈ list[str] ← []
+    for withhold in [False, True]:
+        heldout ∈ dict[str, dict[str, str]] ← prepare(training, withhold)
+        current ∈ list[str] ← list(heldout.keys())
+        if withhold:
+            require(packets == current, "withholding changed the evaluated questions")
+        packets ← current
+        for component in ["vector", "cart"]:
+            statuses ∈ list[str] ← assess(component, training, packets)
+            failures.extend(grade(component, heldout, withhold, statuses))
+    require(len(failures) == 0, "errors " + str(len(failures)) + " " + str(failures[:2]))

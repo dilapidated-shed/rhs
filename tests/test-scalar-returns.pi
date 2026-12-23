@@ -1,0 +1,74 @@
+"""Execute all four scalar bodies under all four names and compare with a fixed table."""
+import json
+import subprocess
+import sys
+import tempfile
+from builtins import AssertionError, list, dict
+from pathlib import Path
+
+arguments ∈ list[str] ← list(sys.argv)
+root ∈ str ← arguments[1]
+ithon ∈ str ← arguments[2]
+values ∈ list[int] ← [-8, -1, 0, 1, 4, 9]
+oracle ∈ dict[str, list[int]] ← {
+    "sign": [-1, -1, 0, 1, 1, 1],
+    "absolute_value": [8, 1, 0, 1, 4, 9],
+    "square": [64, 1, 0, 1, 16, 81],
+    "cube": [-512, -1, 0, 1, 64, 729]
+}
+expressions ∈ dict[str, str] ← {
+    "sign": "int(value > 0) - int(value < 0)",
+    "absolute_value": "-value if value < 0 else value",
+    "square": "value \u00d7 value",
+    "cube": "value \u00d7 value \u00d7 value"
+}
+
+
+def require(ok ∈ bool, detail ∈ object) → None:
+    if not ok:
+        raise AssertionError(str(detail))
+
+
+def run(folder ∈ str, operation ∈ str) → list[str]:
+    source ∈ list[str] ← []
+    for name in oracle:
+        source.append("def " + name + "(value \u2208 int) \u2192 int:")
+        source.append("    return " + expressions[operation])
+    source.append("for number in " + str(values) + ":")
+    for name in oracle:
+        source.append("    print(" + name + "(number))")
+    program ∈ str ← folder + "/test.pi"
+    destination ∈ str ← folder + "/" + operation + ".jsonl"
+    Path(program).write_text(str("\n".join(source)) + "\n")
+    execute ∈ object ← subprocess.run([ithon, root + "/record.pi", destination, program], text=True, capture_output=True, timeout=15)
+    require(int(execute.returncode) == 0, execute.stderr)
+    output ∈ list[str] ← execute.stdout.splitlines()
+    process ∈ object ← subprocess.run([ithon, root + "/review.pi", ithon, "-"], input=Path(destination).read_text(), text=True, capture_output=True, timeout=15)
+    require(int(process.returncode) == 0, process.stderr)
+    rows ∈ list[str] ← process.stdout.splitlines()
+    require(len(rows) == 24 and len(output) == len(rows), rows)
+    for index in range(len(rows)):
+        require(int(output[index]) == oracle[operation][index // 4], output)
+    return rows
+
+
+with tempfile.TemporaryDirectory() as directory:
+    for operation in expressions:
+        rows ∈ list[str] ← run(str(directory), operation)
+        position ∈ int ← 0
+        for index in range(len(values)):
+            for name in oracle:
+                answer ∈ dict[str, object] ← json.loads(rows[position])
+                question ∈ dict[str, object] ← dict(answer["question"])
+                inputs ∈ dict[str, int] ← dict(question["inputs"])
+                actual ∈ int ← oracle[operation][index]
+                require(str(question["name"]) == name and int(question["actual"]) == actual and inputs["value"] == values[index], question)
+                status ∈ str ← "agreement" if actual == oracle[name][index] else "contradiction"
+                require(str(answer["status"]) == status and answer["conflict"] == False, answer)
+                if values[index] in [-1, 0, 1]:
+                    status ← "insufficient_evidence"
+                opinions ∈ list[dict[str, str]] ← list(question["opinions"])
+                require(len(opinions) == 2 and opinions[0]["status"] == status and opinions[1]["status"] == status, answer)
+                position ← position + 1
+
+print("PASS 96 scalar returns. Per adviser 12 agreements, 36 contradictions, 48 coincident results withheld.")

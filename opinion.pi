@@ -1,0 +1,165 @@
+"""Fit a vector or CART adviser on labeled observations and answer v1 questions."""
+import hashlib
+import re
+import sys
+from pathlib import Path
+from typing import NamedTuple
+from builtins import ValueError, dict, list, tuple
+import ask
+import behavior_vectors
+import evidence_cart
+
+
+class Example(NamedTuple):
+    name ∈ str ← ""
+    label ∈ str ← ""
+    vector ∈ object ← None
+    line ∈ int ← 0
+
+
+def spelling(name ∈ str) → str:
+    if not re.fullmatch("[A-Za-z][A-Za-z0-9]*(_[A-Za-z0-9]+)*", name):
+        raise ValueError("unsupported spelling")
+    separated ∈ str ← re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name)
+    return separated.lower()
+
+
+def prefix(name ∈ str) → str:
+    words ∈ list[str] ← name.split("_")
+    if len(words) < 2:
+        return ""
+    return "_".join(words[:-1])
+
+
+def load(data ∈ bytes) → dict[str, list[Example]]:
+    groups ∈ dict[str, list[Example]] ← {}
+    lines ∈ list[str] ← data.decode("utf-8").splitlines()
+    if len(lines) < 2 or lines[0] != "name\tfamily\ta\tb\tactual\tlabel":
+        raise ValueError("expected a labeled convention table")
+    seen ∈ dict[str, bool] ← {}
+    for index in range(1, len(lines)):
+        fields ∈ list[str] ← lines[index].split("\t")
+        if len(fields) != 6 or not (fields[5] in ["agreement", "contradiction"]):
+            raise ValueError("invalid training row " + str(index + 1))
+        name ∈ str ← spelling(fields[0])
+        stem ∈ str ← prefix(name)
+        if not stem:
+            raise ValueError("expected a prefix and a stem")
+        family ∈ str ← fields[1]
+        row ∈ dict[str, int] ← behavior_vectors.coordinates(family, int(fields[2]), int(fields[3]), int(fields[4]))
+        match ∈ str ← behavior_vectors.unique_match(row)
+        key ∈ str ← family + "/" + stem
+        identity ∈ str ← family + "/" + name + "/" + match
+        if identity in seen:
+            raise ValueError("duplicate training name and operation at row " + str(index + 1))
+        seen[identity] ← True
+        if not (key in groups):
+            groups[key] ← []
+        groups[key].append(Example(name, fields[5], row, index + 1))
+    return groups
+
+
+def expansion(question ∈ dict[str, object]) → str:
+    # Only a single, source-matched scanner suggestion can qualify a spelling.
+    # A caller-supplied scanner record is an assertion, never an integer fact.
+    context ∈ list[dict[str, str]] ← list(question.get("context", list()))
+    name ∈ str ← str(question["name"])
+    source ∈ str ← str(question["source"])
+    found ∈ str ← ""
+    for item in context:
+        origin ∈ str ← item["source"]
+        if not re.match(r"^scan\.pi sha256=[a-f0-9]{64} ", origin):
+            continue
+        origin_prefix ∈ str ← "scan.pi sha256="
+        if not origin[len(origin_prefix) + 65:].startswith(source + " in "):
+            continue
+        fact ∈ str ← item["fact"]
+        if fact.startswith("question " + name + " "):
+            raise ValueError("competing project expansions")
+        marker ∈ str ← "suggest " + name + " "
+        if fact.startswith(marker):
+            parts ∈ list[str] ← fact[len(marker):].split(" (")
+            candidate ∈ str ← parts[0]
+            if found or not re.fullmatch("[A-Za-z][A-Za-z0-9_]*", candidate):
+                raise ValueError("ambiguous project suggestion")
+            found ← spelling(candidate)
+    return found
+
+
+def classify(component ∈ str, group ∈ list[Example], excluded ∈ str, alias ∈ str, vector ∈ dict[str, int]) → dict[str, str]:
+    rows ∈ list[dict[str, int]] ← []
+    labels ∈ list[str] ← []
+    names ∈ dict[str, bool] ← {}
+    lines ∈ list[str] ← []
+    support ∈ dict[str, str] ← {}
+    for sample in group:
+        if str(sample.name) == excluded or str(sample.name) == alias:
+            continue
+        names[str(sample.name)] ← True
+        row ∈ dict[str, int] ← dict(sample.vector)
+        rows.append(row)
+        labels.append(sample.label)
+        lines.append(str(sample.line))
+        axis ∈ str ← behavior_vectors.unique_match(row)
+        if axis in support and support[axis] != str(sample.label):
+            raise ValueError("conflicting labels for " + axis)
+        support[axis] ← str(sample.label)
+    if len(names) < 2 or not ("agreement" in labels and "contradiction" in labels):
+        raise ValueError("need two other names and both labels")
+    if len(support) != len(vector):
+        raise ValueError("incomplete coverage of operations")
+    if component == "vector":
+        answer ∈ dict[str, str] ← behavior_vectors.predict(rows, labels, vector)
+    else:
+        tree ∈ object ← evidence_cart.train(rows, labels)
+        answer ← evidence_cart.predict(tree, vector)
+    answer["evidence"] ← answer["evidence"] + " | training lines " + str(",".join(lines))
+    return answer
+
+
+def infer(component ∈ str, groups ∈ dict[str, list[Example]], question ∈ dict[str, object]) → dict[str, str]:
+    observed ∈ tuple[str, dict[str, int]] ← behavior_vectors.observation(question)
+    vector ∈ dict[str, int] ← observed[1]
+    operation ∈ str ← behavior_vectors.unique_match(vector)
+    original ∈ str ← spelling(str(question["name"]))
+    alias ∈ str ← expansion(question)
+    name ∈ str ← alias if alias != "" else original
+    family ∈ str ← observed[0] + "/"
+    key ∈ str ← family + name
+    if not (key in groups):
+        key ← family + prefix(name)
+    if not (key in groups):
+        raise ValueError("unrepresented naming convention")
+    result ∈ dict[str, str] ← classify(component, groups[key], original, alias, vector)
+    explanation ∈ str ← key + " observed " + operation
+    if alias:
+        explanation ← explanation + " via scan suggestion " + alias
+    result["evidence"] ← explanation + " | " + result["evidence"]
+    return result
+
+
+arguments ∈ list[str] ← list(sys.argv)
+if len(arguments) != 3 or not (arguments[1] in ["vector", "cart"]):
+    raise ValueError("expected vector|cart TRAINING.tsv")
+data ∈ bytes ← Path(arguments[2]).read_bytes()
+training ∈ dict[str, list[Example]] ← load(data)
+component ∈ str ← arguments[1]
+source ∈ str ← "rhs/" + component + "/v1 training sha256=" + str(hashlib.sha256(data).hexdigest())
+
+
+def contribute(question ∈ dict[str, object]) → None:
+    opinions ∈ list[dict[str, str]] ← list(question.get("opinions", list()))
+    for opinion in opinions:
+        if opinion["component"] == component:
+            raise ValueError("repeated component " + component)
+    try:
+        result ∈ dict[str, str] ← infer(component, training, question)
+    except ValueError as error:
+        result ← {"status": "insufficient_evidence", "evidence": str(error)}
+    result["source"] ← source
+    result["component"] ← component
+    opinions.append(result)
+    question["opinions"] ← opinions
+
+
+ask.relay(contribute)

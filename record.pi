@@ -1,0 +1,136 @@
+"""Record ordinary returns in one trusted Ithon run as v1 compiler questions."""
+import dis
+import hashlib
+import inspect
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+from builtins import ValueError, RuntimeError, FileExistsError, SystemExit, abs, dict, list, type, setattr, id
+from ithon_run import _run_source, IthonSourceLoader
+
+
+def bounded(value ∈ object) → bool:
+    return type(value) == int and int(abs(int(value)).bit_length()) <= 256
+
+
+def inputs_at_entry(frame ∈ object) → dict[str, int]:
+    code ∈ object ← frame.f_code
+    count ∈ int ← int(code.co_argcount) + int(code.co_kwonlyargcount)
+    names ∈ list[str] ← list(code.co_varnames)
+    scope ∈ object ← frame.f_locals
+    inputs ∈ dict[str, int] ← {}
+    for name in names[:count]:
+        value ∈ object ← scope.get(name)
+        if bounded(value):
+            inputs[name] ← int(value)
+    return inputs
+
+
+def execute(path ∈ str, argv ∈ list[str], output ∈ object, includes ∈ list[str]) → None:
+    data ∈ bytes ← Path(path).read_bytes()
+    source ∈ str ← data.decode("utf-8")
+    files ∈ dict[str, str] ← {path: str(hashlib.sha256(data).hexdigest())}
+    loaded ∈ dict[str, bool] ← {}
+    checked ∈ dict[str, str] ← {}
+    loader ∈ int ← id(IthonSourceLoader.source_to_code.__code__)
+    suspended ∈ int ← int(inspect.CO_GENERATOR) | int(inspect.CO_COROUTINE) | int(inspect.CO_ASYNC_GENERATOR)
+    state ∈ dict[str, int] ← {"call": 0}
+    opcodes ∈ list[str] ← dis.opname
+
+    def trace(frame ∈ object, event ∈ str, value ∈ object) → object:
+        code ∈ object ← frame.f_code
+        if includes and int(id(code)) == loader:
+            # Bind the digest to the identical bytes entering the Ithon
+            # frontend, even if the program changes the file later.
+            scope ∈ object ← frame.f_locals
+            filename ∈ str ← str(scope.get("path"))
+            resolved ∈ str ← str(Path(filename).resolve())
+            if resolved in includes:
+                raw ∈ bytes ← scope.get("data")
+                checksum ∈ str ← hashlib.sha256(raw).hexdigest()
+                if filename in files and files[filename] != checksum:
+                    raise RuntimeError("different sources loaded at " + filename)
+                files[filename] ← checksum
+                checked[filename] ← resolved
+            return None
+        origin ∈ str ← code.co_filename
+        name ∈ str ← code.co_name
+        if name == "<module>" and origin in checked:
+            loaded[checked[origin]] ← True
+        flags ∈ int ← int(code.co_flags)
+        # Ordinary optimized function frames only. A generator yields
+        # several times under the same frame and needs another protocol.
+        if not (origin in files) or name.startswith("<") or not (flags & int(inspect.CO_OPTIMIZED)) or flags & suspended:
+            return None
+        digest ∈ str ← files[origin]
+        setattr(frame, "f_trace_lines", False)
+        state["call"] ← state["call"] + 1
+        invocation ∈ int ← state["call"]
+        inputs ∈ dict[str, int] ← inputs_at_entry(frame)
+
+        def finish(current ∈ object, action ∈ str, result ∈ object) → object:
+            if action == "return":
+                # An exception leaving a frame also produces a return event.
+                instructions ∈ bytes ← current.f_code.co_code
+                position ∈ int ← current.f_lasti
+                if position < 0 or not opcodes[instructions[position]].startswith("RETURN_"):
+                    return None
+                location ∈ str ← origin + ":" + str(current.f_lineno)
+                identity ∈ str ← digest + "/" + str(invocation)
+                detail ∈ str ← "return from " + str(current.f_code.co_qualname) + " call " + str(invocation) + " with bounded integer arguments at entry"
+                context ∈ list[dict[str, str]] ← [dict(fact=detail, source="record.pi sha256=" + digest)]
+                question ∈ dict[str, object] ← dict(version=1, id=identity, name=name, source=location, context=context, inputs=inputs)
+                if bounded(result):
+                    question["actual"] ← int(result)
+                else:
+                    question["unavailable"] ← "return is not a plain integer of at most 256 bits"
+                output.write(str(json.dumps(question)) + "\n")
+            return finish
+
+        return finish
+
+    if type(sys.gettrace()) != type(None):
+        raise RuntimeError("RHS requires a free trace hook")
+    sys.settrace(trace)
+    try:
+        try:
+            _run_source(source, path, argv)
+        except SystemExit as exit_status:
+            status ∈ object ← exit_status.code
+            if type(status) != type(None) and not ((type(status) == int or type(status) == bool) and int(status) == 0):
+                raise
+        for requested in includes:
+            if not (requested in loaded):
+                raise RuntimeError("no checked import for " + requested)
+        if int(id(sys.gettrace())) != int(id(trace)):
+            raise RuntimeError("RHS trace was interrupted")
+    finally:
+        sys.settrace(None)
+
+
+def main(argv ∈ list[str]) → None:
+    includes ∈ list[str] ← []
+    while len(argv) >= 2 and argv[0] == "--include":
+        module ∈ object ← Path(argv[1]).resolve(strict=True)
+        if str(module.suffix) != ".pi" or not module.is_file():
+            raise ValueError("expected a checked .pi module")
+        includes.append(str(module))
+        argv ← argv[2:]
+    if len(argv) < 2 or str(Path(argv[1]).suffix) != ".pi":
+        raise ValueError("expected record.pi [--include MODULE.pi] NEW.jsonl TRUSTED_PROGRAM.pi [arguments]")
+    target ∈ object ← Path(argv[0]).absolute()
+    if target.exists() or target.is_symlink():
+        raise FileExistsError(str(target))
+    # The program may change the working directory. Use absolute paths
+    # and publish only a complete file, refusing a concurrent replacement.
+    with tempfile.TemporaryDirectory(dir=str(target.parent)) as temporary:
+        staged ∈ object ← Path(temporary).joinpath("returns.jsonl")
+        with staged.open("x", encoding="utf-8") as output:
+            execute(argv[1], argv[1:], output, includes)
+        os.link(staged, target)
+
+
+arguments ∈ list[str] ← list(sys.argv)
+main(arguments[1:])

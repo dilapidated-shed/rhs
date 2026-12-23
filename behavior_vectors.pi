@@ -1,0 +1,79 @@
+"""Named binary observations. The spelling of the result is not a feature."""
+from builtins import ValueError, abs, list, dict, tuple
+
+def coordinates(family ∈ str, a ∈ int, b ∈ int, actual ∈ int) → dict[str, int]:
+    for number in [a, b, actual]:
+        if int(abs(number).bit_length()) > 256:
+            raise ValueError("outside the 256-bit observation domain")
+    if family == "scalar" and b == 0:
+        sign ∈ int ← int(a > 0) - int(a < 0)
+        return {"sign": int(actual == sign), "absolute": int(actual == int(abs(a))),
+                "square": int(actual == a × a), "cube": int(actual == a × a × a)}
+    if family == "integer-width" and b == 0:
+        return {"low16": int(actual == a % 65536), "low32": int(actual == a % 4294967296)}
+    if a < 0 or b <= 0:
+        raise ValueError("invalid count or divisor")
+    if family == "storage":
+        return {"count": int(actual == a), "count*width": int(actual == a × b)}
+    if family == "positions":
+        return {"index": int(actual == a), "index//columns": int(actual == a // b), "index%columns": int(actual == a % b)}
+    raise ValueError("unsupported input family")
+
+def observation(question ∈ dict[str, object]) → tuple[str, dict[str, int]]:
+    if not ("actual" in question):
+        raise ValueError("no observed integer")
+    actual ∈ int ← int(question["actual"])
+    inputs ∈ dict[str, int] ← dict(question["inputs"])
+    if len(inputs) == 2 and "element_count" in inputs and "bytes_per_element" in inputs:
+        return "storage", coordinates("storage", inputs["element_count"], inputs["bytes_per_element"], actual)
+    if len(inputs) == 2 and "linear_index" in inputs and "columns" in inputs:
+        return "positions", coordinates("positions", inputs["linear_index"], inputs["columns"], actual)
+    if len(inputs) == 1 and "value" in inputs:
+        return "scalar", coordinates("scalar", inputs["value"], 0, actual)
+    if len(inputs) == 1 and "input_value" in inputs:
+        return "integer-width", coordinates("integer-width", inputs["input_value"], 0, actual)
+    raise ValueError("missing, mixed or unsupported input roles")
+
+def unique_match(row ∈ dict[str, int]) → str:
+    match ∈ str ← ""
+    for key in row:
+        if row[key] == 1:
+            if match:
+                raise ValueError("coincident computations")
+            match ← key
+    if not match:
+        raise ValueError("result outside the observed operations")
+    return match
+
+def distance(rows ∈ list[dict[str, int]], labels ∈ list[str], label ∈ str, actual ∈ dict[str, int]) → tuple[int, int, str]:
+    # Each centroid coordinate is the fraction of examples matching that
+    # operation. Scale the differences by n and the squared distance by n².
+    counts ∈ dict[str, int] ← {}
+    for axis in actual:
+        counts[axis] ← 0
+    n ∈ int ← 0
+    for index in range(len(rows)):
+        if labels[index] == label:
+            n ← n + 1
+            for axis in actual:
+                counts[axis] ← counts[axis] + rows[index][axis]
+    if n == 0:
+        raise ValueError("empty comparison class")
+    total ∈ int ← 0
+    for axis in actual:
+        delta ∈ int ← n × actual[axis] - counts[axis]
+        total ← total + delta × delta
+    denominator ∈ int ← n × n
+    detail ∈ str ← label + " counts=" + str(counts) + "/" + str(n) + " squared_distance=" + str(total) + "/" + str(denominator)
+    return total, denominator, detail
+
+def predict(rows ∈ list[dict[str, int]], labels ∈ list[str], actual ∈ dict[str, int]) → dict[str, str]:
+    yes ∈ tuple[int, int, str] ← distance(rows, labels, "agreement", actual)
+    no ∈ tuple[int, int, str] ← distance(rows, labels, "contradiction", actual)
+    difference ∈ int ← yes[0] × no[1] - no[0] × yes[1]
+    status ∈ str ← "insufficient_evidence"
+    if difference < 0:
+        status ← "agreement"
+    if difference > 0:
+        status ← "contradiction"
+    return {"status": status, "evidence": "observed=" + str(actual) + " | " + yes[2] + " | " + no[2]}

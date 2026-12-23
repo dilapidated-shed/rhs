@@ -1,0 +1,137 @@
+"""Intervene on labels, support, arithmetic evidence and the final exchange."""
+import hashlib
+import json
+import subprocess
+import sys
+import tempfile
+from builtins import AssertionError, list, dict
+from pathlib import Path
+
+arguments ∈ list[str] ← list(sys.argv)
+root ∈ str ← arguments[1]
+ithon ∈ str ← arguments[2]
+sys.path.insert(0, root)
+import ask
+import behavior_vectors
+
+
+def require(ok ∈ bool, detail ∈ object) → None:
+    if not ok:
+        raise AssertionError(str(detail))
+
+
+def packet(name ∈ str, count ∈ int, width ∈ int, actual ∈ int) → str:
+    inputs ∈ dict[str, int] ← {"element_count": count, "bytes_per_element": width}
+    return str(json.dumps(dict(version=1, id=name, source="control:1", name=name, inputs=inputs, actual=actual)))
+
+
+def check(reply ∈ dict[str, object], status ∈ str, conflict ∈ bool, reason ∈ str) → None:
+    require(reply["conflict"] == conflict, reply)
+    question ∈ dict[str, object] ← dict(reply["question"])
+    votes ∈ list[dict[str, str]] ← list(question["opinions"])
+    require(len(votes) == 2 and votes[0]["component"] == "vector" and votes[1]["component"] == "cart", reply)
+    for vote in votes:
+        require(vote["status"] == status and reason in vote["evidence"], vote)
+    if status != "insufficient_evidence":
+        require("squared_distance=" in votes[0]["evidence"] and "contradiction=" in votes[1]["evidence"], votes)
+
+
+def run(source ∈ str, training ∈ str, lines ∈ list[str]) → list[dict[str, object]]:
+    command ∈ list[str] ← [ithon, root + "/review.pi", ithon, source, training]
+    process ∈ object ← subprocess.run(command, input="\n".join(lines), text=True, capture_output=True, timeout=30)
+    require(int(process.returncode) == 0, process.stderr)
+    replies ∈ list[dict[str, object]] ← []
+    output ∈ list[str] ← process.stdout.splitlines()
+    for line in output:
+        replies.append(json.loads(line))
+    diagnostics ∈ list[str] ← process.stderr.splitlines()
+    totals ∈ dict[str, int] ← json.loads(diagnostics[-1])
+    require(len(replies) > 0 and len(replies) == totals["questions"], process.stderr)
+    return replies
+
+
+def reject_before_peers(folder ∈ str, valid ∈ str, invalid ∈ str, reason ∈ str) → None:
+    # An attempted peer invocation would fail with a different error.
+    command ∈ list[str] ← [ithon, root + "/review.pi", folder + "/absent-runner", "-"]
+    process ∈ object ← subprocess.run(command, input=valid + "\n" + invalid + "\n", text=True, capture_output=True, timeout=10)
+    require(int(process.returncode) != 0 and not process.stdout, process)
+    require(str(process.stderr).startswith("review input line 2: " + reason), process.stderr)
+
+
+def canonical(value ∈ object) → str:
+    return str(json.dumps(value, sort_keys=True))
+
+
+def skipped_model(folder ∈ str, training ∈ str) → None:
+    original ∈ dict[str, object] ← dict(version=1, id="skipped", name="cbBuffer", source="left\u2028right",
+                                     inputs=dict(element_count=7, bytes_per_element=4), unavailable="no observation", opinions=list())
+    line ∈ str ← json.dumps(original, ensure_ascii=False)
+    require("\u2028" in line, line)
+    baseline ∈ dict[str, object] ← run("-", training, [line])[0]
+    check(baseline, "insufficient_evidence", False, "no observed integer")
+    before ∈ dict[str, object] ← dict(baseline["question"])
+    original["opinions"] ← before["opinions"]
+    require(canonical(original) == canonical(before), before)
+    directory ∈ str ← folder + "/skipped"
+    command ∈ list[str] ← [ithon, root + "/review.pi", ithon, "-", training, directory]
+    process ∈ object ← subprocess.run(command, input=line + "\n", text=True, capture_output=True, timeout=20)
+    require(int(process.returncode) == 0, process.stderr)
+    reply ∈ dict[str, object] ← json.loads(process.stdout)
+    after ∈ dict[str, object] ← dict(reply["question"])
+    ask.verify_contribution(canonical(before), canonical(after), "language_model")
+    require(canonical(reply) == canonical(ask.answer(after)), reply)
+    votes ∈ list[dict[str, str]] ← list(after["opinions"])
+    require(votes[-1]["status"] == "insufficient_evidence" and str(reply["status"]) == "insufficient_evidence", reply)
+    log ∈ str ← Path(directory + "/observations.jsonl").read_text().removesuffix("\n")
+    row ∈ dict[str, object] ← json.loads(log)
+    request ∈ str ← hashlib.sha256(canonical(before).encode("utf-8")).hexdigest()
+    expected ∈ dict[str, str] ← dict(request_sha256=request, decision="SKIPPED", observation="")
+    require(canonical(row) == canonical(expected), row)
+    require(votes[-1]["source"].endswith("#sha256=" + str(hashlib.sha256(log.encode("utf-8")).hexdigest())), votes)
+    totals ∈ dict[str, int] ← json.loads(process.stderr)
+    require(totals["language_model/insufficient_evidence"] == 1 and totals["questions"] == 1, totals)
+
+
+training ∈ str ← root + "/examples/conventions.tsv"
+buffer ∈ str ← Path(root + "/examples/buffer-question.jsonl").read_text().strip()
+cases ∈ list[str] ← [buffer, packet("cb_buffer", 7, 4, 28)]
+reasons ∈ list[str] ← ["coincident", "coincident", "invalid count", "invalid count", "outside the observed", "unrepresented", "two other names", "256-bit", "input roles"]
+cases.extend([packet("cbOne", 7, 1, 7), packet("cbZero", 0, 4, 0), packet("cbBad", -3, 4, -3),
+              packet("cbBad", 7, 0, 0), packet("cbOther", 7, 4, 20), packet("zzOther", 7, 4, 7),
+              packet("cbPacket", 7, 4, 7), packet("cbLarge", 2 ** 256, 4, 0), packet("cbPartial", 7, 4, 7).replace(', "bytes_per_element": 4', "")])
+answers ∈ list[dict[str, object]] ← run("-", training, cases)
+require(len(answers) == len(cases) and str(answers[0]["status"]) == "contradiction" and str(answers[1]["status"]) == "insufficient_evidence", answers)
+check(answers[0], "contradiction", False, "training lines 2,3,4,5")
+check(answers[1], "agreement", False, "count*width")
+for index in range(len(reasons)):
+    check(answers[index + 2], "insufficient_evidence", False, reasons[index])
+
+with tempfile.TemporaryDirectory() as folder:
+    for component in ["vector", "cart", "language_model"]:
+        answered ∈ dict[str, object] ← json.loads(buffer)
+        answered["opinions"] ← [dict(component=component, status="agreement", evidence="old", source="old")]
+        reject_before_peers(str(folder), buffer, str(json.dumps(answered)), "expected a fresh question without prior opinions")
+    reject_before_peers(str(folder), buffer, "{}", "expected a v1 question")
+    skipped_model(str(folder), training)
+    path ∈ object ← Path(folder).joinpath("labels.tsv")
+    original ∈ str ← Path(training).read_text()
+    path.write_text(original.replace("agreement", "swap").replace("contradiction", "agreement").replace("swap", "contradiction"))
+    reversed_votes ∈ dict[str, object] ← run("-", str(path), [buffer])[0]
+    require(str(reversed_votes["status"]) == "contradiction", reversed_votes)
+    check(reversed_votes, "agreement", True, "training lines")
+    path.write_text(original.replace("cb_frame\tstorage\t5\t2\t10\tagreement", "cb_frame\tstorage\t5\t2\t10\tcontradiction"))
+    check(run("-", str(path), [buffer])[0], "insufficient_evidence", False, "conflicting labels")
+    for bad in [original + "cbPacket\tstorage\t2\t4\t2\tagreement\n", original + "bad\n"]:
+        path.write_text(bad)
+        process ∈ object ← subprocess.run([ithon, root + "/opinion.pi", "vector", str(path)], input=buffer, text=True, capture_output=True, timeout=10)
+        require(int(process.returncode) != 0 and not process.stdout, process)
+    fixture ∈ list[str] ← Path(root + "/examples/compiler-input.pi").read_text().splitlines()
+    Path(folder).joinpath("fixture.pi").write_text("\n".join([fixture[0], fixture[1], fixture[4].replace("cbRuntime", "qx_buffer")]))
+    project ∈ list[dict[str, object]] ← run(str(folder), training, [])
+    require(len(project) == 3 and str(project[2]["status"]) == "insufficient_evidence", project)
+    check(project[2], "agreement", False, "storage/qx")
+
+tie ∈ dict[str, int] ← {"a": 1, "b": 0}
+prediction ∈ dict[str, str] ← behavior_vectors.predict([tie, tie], ["agreement", "contradiction"], tie)
+require(prediction["status"] == "insufficient_evidence", prediction)
+print("Label reversal, abstentions, malformed tables, ties, fresh questions, skipped model and project exchange passed.")

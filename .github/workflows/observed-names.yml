@@ -40,6 +40,17 @@ jobs:
         run: |
           _ithon/ithon examples/name_exchange/project-checks.pi
           _ithon/ithon tests/test-checked-project.pi "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/_ithon/ithon"
+      - name: Test the learned advisers and compiler exchange
+        run: |
+          _ithon/ithon tests/test-cart.pi "$GITHUB_WORKSPACE"
+          _ithon/ithon tests/test-opinions.pi "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/_ithon/ithon"
+          _ithon/ithon tests/test-context-advisers.pi "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/_ithon/ithon"
+          _ithon/ithon tests/hungarian_grounding/test-learned.pi "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/_ithon/ithon"
+          _ithon/ithon tests/test-language-model.pi
+      - name: Record trusted returns and check scalar name swaps
+        run: |
+          _ithon/ithon tests/test-record.pi "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/_ithon/ithon"
+          _ithon/ithon tests/test-scalar-returns.pi "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/_ithon/ithon"
       - name: Retain checked source identities
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
