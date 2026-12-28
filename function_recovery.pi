@@ -1,0 +1,76 @@
+"""Recover a missing step in existing Ithon functions with no table of desired outputs."""
+import inspect
+from pathlib import Path
+from builtins import ValueError, Exception, list, dict, type, vars
+from probe_functions import load, signature, call
+from probe_peers import prefix, peers, consensus
+from probe_inputs import samples, unary, counts
+from recovery_sites import integer
+from recovery import resolve
+from difference import difference
+
+
+def measurements(examples ∈ dict[str, object], function ∈ object, trials ∈ list[list[int]]) → dict[str, object]:
+    left ∈ list[int] ← []
+    right ∈ list[int] ← []
+    try:
+        for values in trials:
+            left.append(integer(consensus(examples, values)))
+        for values in trials:
+            right.append(integer(call(function, values)))
+    except Exception as error:
+        raise ValueError("incomplete comparison " + str(type(error).__name__) + " " + str(error))
+    return dict(inputs=trials, expected=left, observed=right, delta=difference(left, right))
+
+
+def infer(name ∈ str, function ∈ object, parameters ∈ list[str], training ∈ object) → dict[str, object]:
+    result ∈ dict[str, object] ← dict(function=name, parameters=parameters, status="insufficient_evidence")
+    arity ∈ int ← len(parameters)
+    if not arity or not prefix(name):
+        result["reason"] ← "unsupported signature or no prefix"
+        return result
+    examples ∈ dict[str, object] ← peers(training, name, arity)
+    result["peers"] ← list(examples.keys())
+    if len(examples) < 2:
+        result["reason"] ← "need at least two other example functions"
+        return result
+
+    # The discovery inputs depend only on arity. Challenge the frozen
+    # operation on every remaining probe, including body-specific boundaries.
+    base ∈ list[list[int]] ← unary() if arity == 1 else counts()
+    discovery ∈ list[list[int]] ← base[:6] if arity == 1 else base[:24]
+
+    def reserved() → dict[str, object]:
+        sources ∈ list[object] ← list(examples.values())
+        sources.append(function)
+        trials ∈ list[list[int]] ← []
+        sweep ∈ list[list[int]] ← samples(arity, False, sources)
+        for row in sweep:
+            if not (row in discovery):
+                trials.append(row)
+        return measurements(examples, function, trials)
+
+    try:
+        fit ∈ dict[str, object] ← measurements(examples, function, discovery)
+        resolve(result, parameters, fit, reserved)
+    except ValueError as error:
+        # Failure of one example or candidate invalidates the comparison.
+        return dict(function=name, status="insufficient_evidence", peers=list(examples.keys()),
+                    reason=str(type(error).__name__) + " " + str(error))
+    return result
+
+
+def recover_peers(training ∈ str, candidate ∈ str) → list[dict[str, object]]:
+    if Path(training).samefile(candidate):
+        raise ValueError("expected separate example and candidate modules")
+    examples ∈ object ← load(training, "_rhs_examples")
+    subject ∈ object ← load(candidate, "_rhs_subject")
+    functions ∈ dict[str, object] ← dict(vars(subject))
+    reports ∈ list[dict[str, object]] ← []
+    for name in functions:
+        function ∈ object ← functions[name]
+        if inspect.isfunction(function) and str(function.__module__) == "_rhs_subject" and str(function.__name__) == name:
+            reports.append(infer(name, function, signature(function, subject), examples))
+    if not reports:
+        raise ValueError("no local candidate functions")
+    return reports

@@ -64,6 +64,14 @@ def warning(reply ∈ dict[str, object], question ∈ dict[str, object], opinion
 
 
 def review(arguments ∈ list[str]) → None:
+    if len(arguments) > 1 and arguments[1] == "--recover-peers":
+        if len(arguments) != 4:
+            raise ValueError("expected review.pi --recover-peers EXAMPLES.pi CANDIDATES.pi")
+        from function_recovery import recover_peers
+        reports ∈ list[dict[str, object]] ← recover_peers(arguments[2], arguments[3])
+        for report in reports:
+            print(json.dumps(report, sort_keys=True))
+        return
     if len(arguments) > 1 and arguments[1] == "--recover":
         if len(arguments) != 4:
             raise ValueError("expected review.pi --recover TRUSTED_MODULE.pi PROBES.tsv")

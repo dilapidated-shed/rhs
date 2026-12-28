@@ -163,3 +163,42 @@ inferred ∈ dict[str, object] ← check(mutant, calls, "recovered")
 require(str(inferred["repair"]) == "observed \u00d7 bytes_per_element", inferred)
 execute(corrected(mutant, inferred) + verify, "28 66 36\n")
 print("Recovered the lost factor across a call into a mutated copy of rhs_names.pi")
+
+
+def sweep(training ∈ object) → dict[str, dict[str, object]]:
+    candidates ∈ object ← root.joinpath("examples/peers/candidates.pi")
+    command ∈ list[str] ← [ithon, str(root.joinpath("review.pi")), "--recover-peers", str(training), str(candidates)]
+    process ∈ object ← subprocess.run(command, text=True, capture_output=True, timeout=30)
+    require(int(process.returncode) == 0, process.stderr)
+    rows ∈ list[str] ← process.stdout.splitlines()
+    reports ∈ dict[str, dict[str, object]] ← {}
+    for row in rows:
+        item ∈ dict[str, object] ← json.loads(row)
+        reports[str(item["function"])] ← item
+    require(len(reports) == 4 and len(rows) == 4, rows)
+    return reports
+
+
+training ∈ object ← root.joinpath("examples/peers/training.pi")
+reports ∈ dict[str, dict[str, object]] ← sweep(training)
+pixel ∈ dict[str, object] ← reports["qxPixel"]
+require(str(pixel["status"]) == "recovered" and str(pixel["repair"]) == "observed \u00d7 y", pixel)
+discovery ∈ dict[str, object] ← dict(pixel["fit"])
+reserved ∈ dict[str, object] ← dict(pixel["holdout"])
+first ∈ list[list[int]] ← list(discovery["inputs"])
+last ∈ list[list[int]] ← list(reserved["inputs"])
+require(len(first) == 24 and len(last) == 111, pixel)
+for entry in last:
+    require(not (entry in first), entry)
+require(str(reports["qxWave"]["status"]) == "agreement_tested", "matching function")
+require(str(reports["qxRaster"]["status"]) == "holdout_failed", "boundary error")
+require(str(reports["qzSample"]["status"]) == "insufficient_evidence", "missing peers")
+with tempfile.TemporaryDirectory() as directory:
+    changed ∈ object ← Path(directory).joinpath("examples.pi")
+    changed.write_text(training.read_text().replace("\u00d7", "+"))
+    addition ∈ dict[str, dict[str, object]] ← sweep(changed)
+    require(str(addition["qxPixel"]["repair"]) == "observed + y", addition["qxPixel"])
+    changed.write_text(training.read_text().replace("x \u00d7 y", "x + y"))
+    disagreement ∈ dict[str, dict[str, object]] ← sweep(changed)
+    require(str(disagreement["qxPixel"]["status"]) == "insufficient_evidence", "peer conflict")
+print("Unmodified qxPixel followed the peer change from multiplication to addition")

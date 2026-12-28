@@ -92,6 +92,38 @@ unflushed tail. Only the latter requires a remainder. With the
 calls. Making `channel` equal `page` in just the fit rows leaves two
 indistinguishable repairs.
 
+## Existing functions without a probe table
+
+The second route uses the [existing peer comparison](observed-names.md#check-a-convention-by-example).
+It requires no change to the subject.
+
+```text
+../ithon/ithon review.pi --recover-peers examples/peers/training.pi examples/peers/candidates.pi
+```
+
+The name selects other functions sharing its prefix. At least two have
+to agree on every tested input. They construct the expected vector.
+RHS then calls the candidate separately. These must be independent,
+side-effect-free implementations with the same positional input roles.
+The [existing examples](../examples/peers/training.pi) already implement
+a full computation, a stronger source of evidence than a consumer
+convention. No particular operation is assigned to their prefix.
+
+For ordinary integer functions, the first six unary or first 24 binary
+[probes](../probe_inputs.pi) form the fitting set. The remaining inputs,
+including boundary probes, challenge the frozen candidate. The report
+gives an operation on the return value. This mode leaves source unchanged
+and makes no proposal about where inside the function to apply it.
+
+* `qxPixel` omits a factor. Multiplication by its second parameter works
+  on all 111 reserved inputs. Changing both peers to addition changes the
+  inferred operation to addition for exactly the same `qxPixel`.
+* `qxWave` needs no edit. `qxRaster` looks correct on the initial inputs,
+  then fails on larger products. `qzSample` lacks matching examples.
+
+The probe sweep includes very large integers. Use only cheap total
+functions over the entire input domain.
+
 ## Try another assignment
 
 Use a tab-separated file without a header. Each row contains the phase

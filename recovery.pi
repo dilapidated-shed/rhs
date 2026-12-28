@@ -1,7 +1,7 @@
 """Infer one missing computation from a project convention and checked executions."""
 import hashlib
 from pathlib import Path
-from typing import NamedTuple, Sequence
+from typing import NamedTuple, Sequence, Callable
 from builtins import ValueError, dict, list, tuple
 from ithon_frontend import check_source
 from probe_functions import load
@@ -58,6 +58,31 @@ def measure(module ∈ object, site ∈ Site, feature ∈ str, samples ∈ list[
     return dict(inputs=inputs, expected=left, observed=right, delta=difference(left, right))
 
 
+def resolve(result ∈ dict[str, object], names ∈ list[str], fit ∈ dict[str, object],
+            challenge ∈ Callable[[], dict[str, object]]) → Step:
+    result["fit"] ← fit
+    matches ∈ list[Step] ← solve(list(fit["inputs"]), list(fit["observed"]), list(fit["delta"]))
+    candidates ∈ list[str] ← []
+    for step in matches:
+        candidates.append(describe(step, names))
+    result["candidates"] ← candidates
+    if len(matches) != 1:
+        result["status"] ← "ambiguous" if bool(matches) else "no_match"
+        return Step()
+    # Freeze one candidate before even running the reserved calls.
+    frozen ∈ Step ← matches[0]
+    held ∈ dict[str, object] ← challenge()
+    result["holdout"] ← held
+    if not predicts(frozen, list(held["inputs"]), list(held["observed"]), list(held["delta"])):
+        result["status"] ← "holdout_failed"
+    elif str(frozen.operator) == "":
+        result["status"] ← "agreement_tested"
+    else:
+        result["status"] ← "recovered"
+        result["repair"] ← describe(frozen, names)
+    return frozen
+
+
 def compare(module ∈ object, tree ∈ object, groups ∈ dict[str, list[Sample]], source ∈ str) → dict[str, object]:
     target ∈ Site ← locate(module, tree, groups["fit"][0].owner)
     names ∈ list[str] ← target.parameters
@@ -100,26 +125,11 @@ def compare(module ∈ object, tree ∈ object, groups ∈ dict[str, list[Sample
     arguments ∈ list[str] ← target.arguments
     result["basis"] ← parts[0] + " of " + arguments[int(parts[1])]
     fit ∈ dict[str, object] ← measure(module, target, feature, groups["fit"])
-    result["fit"] ← fit
-    matches ∈ list[Step] ← solve(list(fit["inputs"]), list(fit["observed"]), list(fit["delta"]))
-    candidates ∈ list[str] ← []
-    for step in matches:
-        candidates.append(describe(step, names))
-    result["candidates"] ← candidates
-    if len(matches) != 1:
-        result["status"] ← "ambiguous" if bool(matches) else "no_match"
-        return result
-    # Freeze one candidate before even running the reserved calls.
-    frozen ∈ Step ← matches[0]
-    held ∈ dict[str, object] ← measure(module, target, feature, groups["holdout"])
-    result["holdout"] ← held
-    if not predicts(frozen, list(held["inputs"]), list(held["observed"]), list(held["delta"])):
-        result["status"] ← "holdout_failed"
-    elif str(frozen.operator) == "":
-        result["status"] ← "agreement_tested"
-    else:
-        result["status"] ← "recovered"
-        result["repair"] ← describe(frozen, names)
+    def reserved() → dict[str, object]:
+        return measure(module, target, feature, groups["holdout"])
+
+    frozen ∈ Step ← resolve(result, names, fit, reserved)
+    if str(result["status"]) == "recovered":
         # Offer a checked source edit only for an unambiguous, one-line store.
         lines ∈ list[str] ← source.splitlines()
         index ∈ int ← int(target.line) - 1

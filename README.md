@@ -32,7 +32,9 @@ function names and inputs only.
 
 Recovery is conditional on a convention inferred from other calls.
 A fresh set of inputs challenges a unique candidate. A tie remains
-ambiguous. The command leaves the program unchanged.
+ambiguous. The command leaves the program unchanged. For existing
+one- and two-argument functions, [recover from executable peers](docs/recovery.md#existing-functions-without-a-probe-table)
+without supplying a table of calls.
 
 ## A concrete warning
 
