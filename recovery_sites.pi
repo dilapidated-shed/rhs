@@ -1,0 +1,170 @@
+"""Observe sibling arguments before a named assignment and its actual value after."""
+import ast
+import inspect
+import itertools
+import sys
+from typing import NamedTuple, Sequence
+from builtins import ValueError, list, dict, tuple, type, abs, getattr, isinstance, id, sorted
+
+
+class Site(NamedTuple):
+    owner ∈ str ← ""
+    name ∈ str ← ""
+    sink ∈ str ← ""
+    slot ∈ int ← 0
+    arguments ∈ Sequence[str] ← tuple()
+    parameters ∈ Sequence[str] ← tuple()
+    line ∈ int ← 0
+    use ∈ int ← 0
+
+
+def local_function(module ∈ object, name ∈ str) → object:
+    function ∈ object ← getattr(module, name, None)
+    if not inspect.isfunction(function) or str(function.__module__) != str(module.__name__) or str(function.__qualname__) != name:
+        raise ValueError("expected a local function " + name)
+    if inspect.isgeneratorfunction(function) or inspect.iscoroutinefunction(function) or inspect.isasyncgenfunction(function):
+        raise ValueError("expected a synchronous function")
+    return function
+
+
+def locate(module ∈ object, tree ∈ object, owner ∈ str) → Site:
+    function ∈ object ← local_function(module, owner)
+    matches ∈ list[object] ← []
+    definitions ∈ list[object] ← tree.body
+    for node in definitions:
+        if isinstance(node, ast.FunctionDef) and str(node.name) == owner:
+            matches.append(node)
+    if len(matches) != 1:
+        raise ValueError("expected one definition of " + owner)
+    definition ∈ object ← matches[0]
+    statements ∈ list[object] ← definition.body
+    if definition.decorator_list or len(statements) < 2 or int(function.__code__.co_firstlineno) != int(definition.lineno):
+        raise ValueError("expected an undecorated function ending with a store and return")
+    parameters ∈ list[str] ← []
+    formals ∈ list[object] ← definition.args.args
+    for argument in formals:
+        parameters.append(str(argument.arg))
+    if not parameters or definition.args.posonlyargs or definition.args.defaults or int(function.__code__.co_argcount) != len(parameters):
+        raise ValueError("expected required positional arguments")
+    store ∈ object ← statements[-2]
+    final ∈ object ← statements[-1]
+    if not isinstance(store, ast.AnnAssign) or not isinstance(store.target, ast.Name) or not store.value:
+        raise ValueError("expected a typed local assignment before return")
+    if not isinstance(final, ast.Return) or not isinstance(final.value, ast.Call):
+        raise ValueError("expected return consumer(..., name, ...)")
+    if int(store.end_lineno) >= int(final.lineno) or (len(statements) > 2 and int(statements[-3].end_lineno) >= int(store.lineno)):
+        raise ValueError("assignment must be on a separate line")
+    call ∈ object ← final.value
+    if not isinstance(call.func, ast.Name) or call.keywords:
+        raise ValueError("expected a direct positional call")
+    sink ∈ str ← call.func.id
+    local_function(module, sink)
+    arguments ∈ list[str] ← []
+    passed ∈ list[object] ← call.args
+    for item in passed:
+        if not isinstance(item, ast.Name):
+            raise ValueError("expected simple consumer arguments")
+        arguments.append(str(item.id))
+    name ∈ str ← store.target.id
+    if name in parameters or int(arguments.count(name)) != 1 or len(arguments) < 2:
+        raise ValueError("expected one use of a new local with sibling arguments")
+    return Site(owner, name, sink, arguments.index(name), arguments, parameters,
+                int(store.lineno), int(final.lineno))
+
+
+def integer(value ∈ object) → int:
+    if type(value) != int or int(abs(int(value)).bit_length()) > 256:
+        raise ValueError("expected a plain integer of at most 256 bits")
+    return int(value)
+
+
+def siblings(site ∈ Site, scope ∈ object) → dict[str, int]:
+    # This projection never looks up the target variable.
+    facts ∈ dict[str, int] ← {}
+    arguments ∈ list[str] ← site.arguments
+    for index in range(len(arguments)):
+        if index == int(site.slot):
+            continue
+        key ∈ str ← arguments[index]
+        item ∈ object ← scope.get(key)
+        if type(item) == int:
+            facts["value " + str(index)] ← integer(item)
+        elif type(item) == bytes or type(item) == str or type(item) == list or type(item) == tuple or type(item) == dict:
+            facts["length " + str(index)] ← len(item)
+        else:
+            raise ValueError("unsupported sibling " + key)
+    return facts
+
+
+def observe(module ∈ object, site ∈ Site, inputs ∈ list[int], excluded ∈ str) → tuple[dict[str, int], int]:
+    function ∈ object ← local_function(module, site.owner)
+    consumer ∈ object ← local_function(module, site.sink)
+    parameters ∈ list[str] ← site.parameters
+    if len(parameters) != len(inputs):
+        raise ValueError("wrong input count for " + str(site.owner))
+    forbidden ∈ int ← 0
+    if excluded:
+        forbidden ← int(id(local_function(module, excluded).__code__))
+    before ∈ list[dict[str, int]] ← []
+    after ∈ list[int] ← []
+    reached ∈ list[int] ← []
+
+    def trace(frame ∈ object, event ∈ str, value ∈ object) → object:
+        code ∈ int ← id(frame.f_code)
+        if code == forbidden:
+            raise ValueError("peer called the target during training")
+        if event == "call" and code == int(id(consumer.__code__)) and int(id(frame.f_back.f_code)) == int(id(function.__code__)):
+            reached.append(int(frame.f_back.f_lineno))
+        if code != int(id(function.__code__)):
+            return None
+        if event != "line":
+            return trace
+        scope ∈ object ← frame.f_locals
+        line ∈ int ← frame.f_lineno
+        if line == int(site.line):
+            if before or bool(scope.__contains__(site.name)):
+                raise ValueError("expected a fresh store")
+            for index in range(len(inputs)):
+                if integer(scope.get(parameters[index])) != inputs[index]:
+                    raise ValueError("parameter changed before the store")
+            before.append(siblings(site, scope))
+        if line == int(site.use) and not after:
+            if not before or before[0] != siblings(site, scope):
+                raise ValueError("sibling evidence changed during assignment")
+            after.append(integer(scope.get(site.name)))
+        return trace
+
+    if type(sys.gettrace()) != type(None):
+        raise ValueError("expected a free trace hook")
+    sys.settrace(trace)
+    try:
+        list(itertools.starmap(function, [inputs]))
+    finally:
+        sys.settrace(None)
+    if len(before) != 1 or len(after) != 1 or len(reached) != 1 or reached[0] < int(site.use):
+        raise ValueError("expected one observed store and its direct consumer")
+    return (before[0], after[0])
+
+
+def evidence(peer ∈ Site, target ∈ Site, facts ∈ dict[str, int], value ∈ int) → list[str]:
+    # Align a use by argument position, or transfer a repeated local spelling
+    # between different consumers by the names of the sibling variables.
+    source ∈ list[str] ← peer.arguments
+    destination ∈ list[str] ← target.arguments
+    shared_use ∈ bool ← str(peer.sink) == str(target.sink) and int(peer.slot) == int(target.slot) and len(source) == len(destination)
+    if not shared_use and str(peer.name) != str(target.name):
+        return []
+    candidates ∈ list[str] ← []
+    features ∈ list[str] ← sorted(facts)
+    for feature in features:
+        if facts[feature] != value:
+            continue
+        words ∈ list[str] ← feature.split()
+        index ∈ int ← int(words[1])
+        if shared_use:
+            candidates.append(feature)
+        else:
+            label ∈ str ← source[index]
+            if int(destination.count(label)) == 1 and label != str(target.name):
+                candidates.append(words[0] + " " + str(destination.index(label)))
+    return candidates

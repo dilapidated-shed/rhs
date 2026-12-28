@@ -1,0 +1,32 @@
+"""Samples emitted by a page writer and its write-through counterpart."""
+
+def retain(data ∈ bytes, count ∈ int) → int:
+    return count
+
+
+def passthrough(size ∈ int) → int:
+    incoming ∈ bytes ← bytes(size)
+    extent ∈ int ← len(incoming)
+    return retain(incoming, extent)
+
+
+def replay(sequence ∈ int, padding ∈ int) → int:
+    fragment ∈ bytes ← bytes(sequence) + bytes(padding)
+    remaining ∈ int ← sequence + padding
+    return retain(fragment, remaining)
+
+
+def buffered(previous ∈ int, written ∈ int, page ∈ int, channel ∈ int) → int:
+    log ∈ bytes ← bytes(previous) + bytes(written)
+    cut ∈ int ← (len(log) // page) × page
+    unflushed ∈ bytes ← log[cut:]
+    size ∈ int ← previous + written
+    return retain(unflushed, size)
+
+
+def archive(previous ∈ int, written ∈ int, page ∈ int, channel ∈ int) → int:
+    log ∈ bytes ← bytes(previous) + bytes(written)
+    cut ∈ int ← (len(log) // page) × page
+    unflushed ∈ bytes ← log[cut:]
+    size ∈ int ← previous + written
+    return retain(log, size)

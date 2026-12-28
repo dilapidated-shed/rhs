@@ -9,6 +9,33 @@ controlled examples with known meanings, run candidate models or other
 classifiers against them, and measure where names, descriptions, and behavior
 agree or mislead.
 
+## Recover a missing computation
+
+[Try the experiment](docs/recovery.md) on a short write. A sender passes
+`buffer_size_in_bytes ← element_count` to `transmit`. Two other callers
+suggest that the second argument should equal the length of the data.
+RHS measures that length before the assignment and observes the integer
+the assignment produces. For seven four-byte records the difference is
+21 bytes. Across several calls, one edit explains every difference.
+
+```text
+buffer_size_in_bytes ∈ int ← (element_count) × bytes_per_element
+```
+
+Run this with the [pinned Ithon](docs/observed-names.md) in a sibling
+directory. It executes the trusted example. The probe table supplies
+function names and inputs only.
+
+```text
+../ithon/ithon review.pi --recover examples/recovery/packets.pi examples/recovery/packets.tsv
+```
+
+Recovery is conditional on a convention inferred from other calls.
+A fresh set of inputs challenges a unique candidate. A tie remains
+ambiguous. The command leaves the program unchanged. For existing
+one- and two-argument functions, [recover from executable peers](docs/recovery.md#existing-functions-without-a-probe-table)
+without supplying a table of calls.
+
 ## A concrete warning
 
 [The buffer example](examples/buffer.pi) returns the number of elements

@@ -1,0 +1,11 @@
+peer	forward	4
+peer	join	2	7
+peer	forward	17
+peer	join	5	1
+fit	upload	7	1	12
+fit	upload	7	4	3
+fit	upload	3	2	8
+fit	upload	5	3	7
+holdout	upload	0	5	4
+holdout	upload	11	6	2
+holdout	upload	4	9	1
