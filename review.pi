@@ -64,6 +64,13 @@ def warning(reply ∈ dict[str, object], question ∈ dict[str, object], opinion
 
 
 def review(arguments ∈ list[str]) → None:
+    if len(arguments) > 1 and arguments[1] == "--recover":
+        if len(arguments) != 4:
+            raise ValueError("expected review.pi --recover TRUSTED_MODULE.pi PROBES.tsv")
+        from recovery import recover
+        result ∈ dict[str, object] ← recover(arguments[2], arguments[3])
+        print(json.dumps(result, sort_keys=True))
+        return
     warnings ∈ bool ← len(arguments) >= 2 and arguments[1] == "--warnings"
     if warnings:
         arguments.pop(1)

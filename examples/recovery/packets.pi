@@ -1,0 +1,25 @@
+"""A short write. Each record consists of one block of zero bytes."""
+
+
+def transmit(payload ∈ bytes, extent ∈ int) → bytes:
+    return payload[:extent]
+
+
+def forward(size ∈ int) → bytes:
+    packet ∈ bytes ← bytes(size)
+    length ∈ int ← len(packet)
+    return transmit(packet, length)
+
+
+def join(header ∈ int, body ∈ int) → bytes:
+    data ∈ bytes ← bytes(header) + bytes(body)
+    total ∈ int ← header + body
+    return transmit(data, total)
+
+
+def upload(element_count ∈ int, bytes_per_element ∈ int, channel ∈ int) → bytes:
+    payload ∈ bytes ← bytes()
+    for index in range(element_count):
+        payload ← payload + bytes(bytes_per_element)
+    buffer_size_in_bytes ∈ int ← element_count
+    return transmit(payload, buffer_size_in_bytes)

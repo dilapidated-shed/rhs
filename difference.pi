@@ -1,0 +1,98 @@
+"""Find a single integer operation whose change equals the missing vector."""
+from builtins import ValueError, list, abs, type
+from typing import NamedTuple
+
+
+class Step(NamedTuple):
+    operator ∈ str ← ""
+    operand ∈ int ← -1
+    reverse ∈ bool ← False
+
+
+def forms(width ∈ int) → list[Step]:
+    choices ∈ list[Step] ← []
+    for index in range(width):
+        for operator in ["+", "-", "×", "//", "%"]:
+            choices.append(Step(operator, index, False))
+            if operator in ["-", "//", "%"]:
+                choices.append(Step(operator, index, True))
+    return choices
+
+
+def render(step ∈ Step, names ∈ list[str], original ∈ str) → str:
+    if str(step.operator) == "":
+        return original
+    operand ∈ str ← names[int(step.operand)]
+    if step.reverse:
+        return operand + " " + str(step.operator) + " " + original
+    return original + " " + str(step.operator) + " " + operand
+
+
+def describe(step ∈ Step, names ∈ list[str]) → str:
+    return render(step, names, "observed")
+
+
+def apply(step ∈ Step, observed ∈ int, values ∈ list[int]) → int:
+    if str(step.operator) == "":
+        return observed
+    x ∈ int ← observed
+    y ∈ int ← values[int(step.operand)]
+    if step.reverse:
+        x ← values[int(step.operand)]
+        y ← observed
+    if str(step.operator) == "+":
+        return x + y
+    if str(step.operator) == "-":
+        return x - y
+    if str(step.operator) == "×":
+        return x × y
+    if y == 0:
+        raise ValueError("zero divisor")
+    if str(step.operator) == "//":
+        return x // y
+    if str(step.operator) == "%":
+        return x % y
+    raise ValueError("unknown operation")
+
+
+def predicts(step ∈ Step, inputs ∈ list[list[int]], observed ∈ list[int], delta ∈ list[int]) → bool:
+    for index in range(len(inputs)):
+        actual ∈ int ← observed[index]
+        try:
+            change ∈ int ← apply(step, actual, inputs[index]) - actual
+        except ValueError:
+            return False
+        if change != delta[index]:
+            return False
+    return True
+
+
+def difference(expected ∈ list[int], observed ∈ list[int]) → list[int]:
+    if not expected or len(expected) != len(observed):
+        raise ValueError("expected two aligned nonempty vectors")
+    result ∈ list[int] ← []
+    for index in range(len(expected)):
+        if type(expected[index]) != int or type(observed[index]) != int:
+            raise ValueError("integer coordinates required")
+        result.append(expected[index] - observed[index])
+    return result
+
+
+def solve(inputs ∈ list[list[int]], observed ∈ list[int], delta ∈ list[int]) → list[Step]:
+    # Neither names, consumer identities nor held-out rows enter this search.
+    if not inputs or len(observed) != len(inputs) or len(delta) != len(inputs):
+        raise ValueError("misaligned vectors")
+    width ∈ int ← len(inputs[0])
+    for row in inputs:
+        if not row or len(row) != width:
+            raise ValueError("inconsistent operand count")
+        for number in row:
+            if type(number) != int or int(abs(number).bit_length()) > 256:
+                raise ValueError("expected bounded integers")
+    if predicts(Step(), inputs, observed, delta):
+        return [Step()]
+    matches ∈ list[Step] ← []
+    for step in forms(width):
+        if predicts(step, inputs, observed, delta):
+            matches.append(step)
+    return matches

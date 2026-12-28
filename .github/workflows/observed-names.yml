@@ -51,6 +51,8 @@ jobs:
         run: |
           _ithon/ithon tests/test-record.pi "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/_ithon/ithon"
           _ithon/ithon tests/test-scalar-returns.pi "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/_ithon/ithon"
+      - name: Infer missing operations and execute proposed edits on held-out calls
+        run: _ithon/ithon tests/test-recovery.pi "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/_ithon/ithon"
       - name: Retain checked source identities
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

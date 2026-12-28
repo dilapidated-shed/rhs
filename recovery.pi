@@ -1,0 +1,148 @@
+"""Infer one missing computation from a project convention and checked executions."""
+import hashlib
+from pathlib import Path
+from typing import NamedTuple, Sequence
+from builtins import ValueError, dict, list, tuple
+from ithon_frontend import check_source
+from probe_functions import load
+from recovery_sites import Site, locate, observe, evidence, integer
+from difference import Step, difference, solve, describe, predicts, render
+
+
+class Sample(NamedTuple):
+    owner ∈ str ← ""
+    inputs ∈ Sequence[int] ← tuple()
+
+
+def probes(source ∈ str) → dict[str, list[Sample]]:
+    groups ∈ dict[str, list[Sample]] ← {"peer": [], "fit": [], "holdout": []}
+    seen ∈ list[Sample] ← []
+    owners ∈ list[str] ← []
+    peers ∈ list[str] ← []
+    rows ∈ list[str] ← source.splitlines()
+    for row in rows:
+        fields ∈ list[str] ← row.split("\t")
+        if len(fields) < 3 or not (fields[0] in groups) or not fields[1].isidentifier():
+            raise ValueError("expected phase, function and integer inputs separated by tabs")
+        args ∈ list[int] ← []
+        for item in fields[2:]:
+            args.append(integer(int(item)))
+        sample ∈ Sample ← Sample(fields[1], args)
+        if sample in seen:
+            raise ValueError("duplicate probe across or within partitions")
+        seen.append(sample)
+        groups[fields[0]].append(sample)
+        bucket ∈ list[str] ← peers if fields[0] == "peer" else owners
+        if not (fields[1] in bucket):
+            bucket.append(fields[1])
+    if len(owners) != 1 or owners[0] in peers:
+        raise ValueError("expected one target excluded from all peer evidence")
+    if len(groups["peer"]) < 3 or len(groups["fit"]) < 3 or len(groups["holdout"]) < 2:
+        raise ValueError("need at least three peer, three fit and two holdout calls")
+    return groups
+
+
+def measure(module ∈ object, site ∈ Site, feature ∈ str, samples ∈ list[Sample]) → dict[str, object]:
+    left ∈ list[int] ← []
+    right ∈ list[int] ← []
+    inputs ∈ list[list[int]] ← []
+    for sample in samples:
+        seen ∈ tuple[dict[str, int], int] ← observe(module, site, sample.inputs, "")
+        # The key was frozen from other functions. Only pre-store facts
+        # enter the left vector. The expression supplies just its result.
+        if not (feature in seen[0]):
+            raise ValueError("consumer argument changed kind")
+        inputs.append(sample.inputs)
+        left.append(seen[0][feature])
+        right.append(seen[1])
+    return dict(inputs=inputs, expected=left, observed=right, delta=difference(left, right))
+
+
+def compare(module ∈ object, tree ∈ object, groups ∈ dict[str, list[Sample]], source ∈ str) → dict[str, object]:
+    target ∈ Site ← locate(module, tree, groups["fit"][0].owner)
+    names ∈ list[str] ← target.parameters
+    result ∈ dict[str, object] ← dict(status="insufficient_evidence", function=target.owner,
+                                     line=target.line, name=target.name, consumer=target.sink,
+                                     slot=int(target.slot) + 1, parameters=names)
+    support ∈ list[dict[str, object]] ← []
+    shared_consumer ∈ bool ← False
+    possible ∈ list[str] ← []
+    values ∈ list[int] ← []
+    for sample in groups["peer"]:
+        peer ∈ Site ← locate(module, tree, sample.owner)
+        seen ∈ tuple[dict[str, int], int] ← observe(module, peer, sample.inputs, target.owner)
+        connection ∈ str ← "spelling"
+        if str(peer.sink) == str(target.sink) and int(peer.slot) == int(target.slot) and len(peer.arguments) == len(target.arguments):
+            connection ← "consumer"
+            shared_consumer ← True
+        choices ∈ list[str] ← evidence(peer, target, seen[0], seen[1])
+        if not support:
+            possible ← choices
+        else:
+            shared ∈ list[str] ← []
+            for candidate in possible:
+                if candidate in choices:
+                    shared.append(candidate)
+            possible ← shared
+        support.append(dict(connection=connection, function=peer.owner, line=peer.line, name=peer.name, consumer=peer.sink,
+                            inputs=sample.inputs, facts=seen[0], observed=seen[1], supports=choices))
+        if not (seen[1] in values):
+            values.append(seen[1])
+    result["peers"] ← support
+    if len(possible) != 1 or len(values) < 2:
+        result["reason"] ← "no unique varying convention shared by the peer observations"
+        return result
+    if not shared_consumer:
+        result["reason"] ← "matching spelling alone cannot establish a consumer convention"
+        return result
+    feature ∈ str ← possible[0]
+    parts ∈ list[str] ← feature.split()
+    arguments ∈ list[str] ← target.arguments
+    result["basis"] ← parts[0] + " of " + arguments[int(parts[1])]
+    fit ∈ dict[str, object] ← measure(module, target, feature, groups["fit"])
+    result["fit"] ← fit
+    matches ∈ list[Step] ← solve(list(fit["inputs"]), list(fit["observed"]), list(fit["delta"]))
+    candidates ∈ list[str] ← []
+    for step in matches:
+        candidates.append(describe(step, names))
+    result["candidates"] ← candidates
+    if len(matches) != 1:
+        result["status"] ← "ambiguous" if bool(matches) else "no_match"
+        return result
+    # Freeze one candidate before even running the reserved calls.
+    frozen ∈ Step ← matches[0]
+    held ∈ dict[str, object] ← measure(module, target, feature, groups["holdout"])
+    result["holdout"] ← held
+    if not predicts(frozen, list(held["inputs"]), list(held["observed"]), list(held["delta"])):
+        result["status"] ← "holdout_failed"
+    elif str(frozen.operator) == "":
+        result["status"] ← "agreement_tested"
+    else:
+        result["status"] ← "recovered"
+        result["repair"] ← describe(frozen, names)
+        # Offer a checked source edit only for an unambiguous, one-line store.
+        lines ∈ list[str] ← source.splitlines()
+        index ∈ int ← int(target.line) - 1
+        original ∈ str ← lines[index]
+        pieces ∈ list[str] ← original.split("←")
+        if len(pieces) == 2 and int(original.find("#")) < 0 and int(target.use) == index + 2:
+            expression ∈ str ← render(frozen, names, "(" + str(pieces[1].strip()) + ")")
+            lines[index] ← pieces[0] + "← " + expression
+            check_source(str("\n".join(lines)) + "\n", "<proposed edit>")
+            result["suggestion"] ← str(lines[index].strip())
+    return result
+
+
+def recover(path ∈ str, cases ∈ str) → dict[str, object]:
+    data ∈ bytes ← Path(path).read_bytes()
+    table ∈ bytes ← Path(cases).read_bytes()
+    groups ∈ dict[str, list[Sample]] ← probes(table.decode("utf-8"))
+    source ∈ str ← data.decode("utf-8")
+    tree ∈ object ← check_source(source, path)
+    module ∈ object ← load(path, "_rhs_recovery_subject")
+    if data != bytes(Path(path).read_bytes()):
+        raise ValueError("module changed during analysis")
+    result ∈ dict[str, object] ← compare(module, tree, groups, source)
+    result["module_sha256"] ← str(hashlib.sha256(data).hexdigest())
+    result["probes_sha256"] ← str(hashlib.sha256(table).hexdigest())
+    return result

@@ -1,0 +1,165 @@
+"""Exercises use the public command, including temporary, actually executed edits."""
+import sys
+import json
+import subprocess
+import tempfile
+import secrets
+from pathlib import Path
+from builtins import AssertionError, list, dict
+
+arguments ∈ list[str] ← list(sys.argv)
+root ∈ object ← Path(arguments[1])
+ithon ∈ str ← arguments[2]
+examples ∈ object ← root.joinpath("examples/recovery")
+
+
+def require(ok ∈ bool, detail ∈ object) → None:
+    if not ok:
+        raise AssertionError(str(detail))
+
+
+def run(source ∈ str, table ∈ str, failure ∈ str) → dict[str, object]:
+    with tempfile.TemporaryDirectory() as directory:
+        module ∈ object ← Path(directory).joinpath("subject.pi")
+        probes ∈ object ← Path(directory).joinpath("calls.tsv")
+        module.write_text(source)
+        probes.write_text(table)
+        command ∈ list[str] ← [ithon, str(root.joinpath("review.pi")), "--recover", str(module), str(probes)]
+        process ∈ object ← subprocess.run(command, text=True, capture_output=True, timeout=20)
+        if failure:
+            require(int(process.returncode) != 0 and int(str(process.stderr).find(failure)) >= 0, process.stderr)
+            require(not process.stdout, process.stdout)
+            return {}
+        require(int(process.returncode) == 0, process.stderr)
+        require(str(module.read_text()) == source, "source changed")
+        result ∈ dict[str, object] ← json.loads(process.stdout)
+        return result
+
+
+def check(source ∈ str, table ∈ str, status ∈ str) → dict[str, object]:
+    result ∈ dict[str, object] ← run(source, table, "")
+    require(str(result["status"]) == status, result)
+    if status != "recovered":
+        require(not ("repair" in result) and not ("suggestion" in result), result)
+    return result
+
+
+def numbers(values ∈ object) → list[int]:
+    return list(values)
+
+
+def words(values ∈ object) → list[str]:
+    return list(values)
+
+
+def record(value ∈ object) → dict[str, object]:
+    return dict(value)
+
+
+def corrected(source ∈ str, result ∈ dict[str, object]) → str:
+    lines ∈ list[str] ← source.splitlines()
+    lines[int(result["line"]) - 1] ← "    " + str(result["suggestion"])
+    return str("\n".join(lines)) + "\n"
+
+
+def execute(source ∈ str, expected ∈ str) → None:
+    with tempfile.TemporaryDirectory() as directory:
+        path ∈ object ← Path(directory).joinpath("execute.pi")
+        path.write_text(source)
+        program ∈ object ← subprocess.run([ithon, str(path)], text=True, capture_output=True, timeout=20)
+        require(int(program.returncode) == 0, program.stderr)
+        require(str(program.stdout) == expected, program.stdout)
+
+
+packets ∈ str ← examples.joinpath("packets.pi").read_text()
+calls ∈ str ← examples.joinpath("packets.tsv").read_text()
+result ∈ dict[str, object] ← check(packets, calls, "recovered")
+fit ∈ dict[str, object] ← dict(result["fit"])
+holdout ∈ dict[str, object] ← dict(result["holdout"])
+require(str(result["repair"]) == "observed \u00d7 bytes_per_element", result)
+require(numbers(fit["expected"]) == [7, 28, 6, 15] and numbers(fit["observed"]) == [7, 7, 3, 5], fit)
+require(numbers(fit["delta"]) == [0, 21, 3, 10] and numbers(holdout["expected"]) == [0, 66, 36], result)
+fixed ∈ str ← corrected(packets, result)
+verify ∈ str ← "\nprint(len(upload(7, 4, 3)), len(upload(11, 6, 2)), len(upload(4, 9, 1)))\n"
+execute(packets + verify, "7 11 4\n")
+execute(fixed + verify, "28 66 36\n")
+print("Actual transmitted lengths changed from 7, 11, 4 to 28, 66, 36")
+
+# Vary the parameter order, names, and partition inputs on each run.
+suffix ∈ str ← secrets.token_hex(4)
+scrambled ∈ str ← packets.replace("bytes_per_element", "stride_" + suffix)
+scrambled ← scrambled.replace("stride_" + suffix + " \u2208 int, channel", "channel \u2208 int, stride_" + suffix)
+sections ∈ list[str] ← calls.split("fit")
+fresh ∈ str ← sections[0]
+for index in range(8):
+    phase ∈ str ← "fit" if index < 5 else "holdout"
+    amount ∈ int ← int(secrets.randbelow(5)) + 6 + index
+    fresh ← fresh + phase + "\tupload\t" + str(amount) + "\t1\t" + str(index + 3) + "\n"
+randomized ∈ dict[str, object] ← check(scrambled, fresh, "recovered")
+require(str(randomized["repair"]) == "observed \u00d7 stride_" + suffix, randomized)
+check(corrected(scrambled, randomized), fresh, "agreement_tested")
+
+# The two masked views must move separately. Keep the calculation and change
+# the consumer input, or keep the use and change only the calculation.
+assignment ∈ str ← "buffer_size_in_bytes \u2208 int \u2190 element_count"
+inert ∈ str ← packets.replace(assignment, assignment + " + 0 \u00d7 bytes_per_element")
+require(inert != packets, "inert variant unchanged")
+unchanged ∈ dict[str, object] ← check(inert, calls, "recovered")
+require(record(unchanged["fit"]) == fit and str(unchanged["repair"]) == str(result["repair"]), unchanged)
+opaque ∈ str ← packets.replace("buffer_size_in_bytes", "q").replace("element_count", "u").replace("bytes_per_element", "v")
+blind ∈ dict[str, object] ← check(opaque, calls, "recovered")
+require(record(blind["fit"]) == fit and str(blind["repair"]) == "observed \u00d7 v", blind)
+fixed_view ∈ dict[str, object] ← check(fixed, calls, "agreement_tested")
+fixed_fit ∈ dict[str, object] ← dict(fixed_view["fit"])
+require(numbers(fixed_fit["expected"]) == numbers(fit["expected"]) and numbers(fixed_fit["observed"]) != numbers(fit["observed"]), fixed_fit)
+
+pages ∈ str ← examples.joinpath("pages.pi").read_text()
+positions ∈ str ← examples.joinpath("pages.tsv").read_text()
+tail ∈ dict[str, object] ← check(pages, positions, "recovered")
+require(str(tail["repair"]) == "observed % page", tail)
+tail_fit ∈ dict[str, object] ← dict(tail["fit"])
+require(numbers(tail_fit["expected"]) == [3, 0, 10, 6, 3], tail_fit)
+require(numbers(tail_fit["delta"]) == [-24, -26, 0, -99, -48], tail_fit)
+archive ∈ dict[str, object] ← check(pages, positions.replace("buffered", "archive"), "agreement_tested")
+full_fit ∈ dict[str, object] ← dict(archive["fit"])
+require(numbers(full_fit["observed"]) == numbers(tail_fit["observed"]) and numbers(full_fit["expected"]) != numbers(tail_fit["expected"]), archive)
+execute(corrected(pages, tail) + "\nprint(buffered(5, 26, 7, 4), buffered(4, 16, 5, 11), buffered(11, 27, 32, 21), buffered(3, 1, 6, 9))\n", "3 0 6 4\n")
+print("Recovered remainder for the unflushed slice only. Replayed 4 reserved page calls")
+
+# Channel and page coincide in fit only. A held-out tiebreak would be leakage.
+tied ∈ str ← positions.replace("16\t8\n", "16\t16\n").replace("9\t19\n", "9\t9\n").replace("12\t10\n", "12\t12\n")
+ambiguous ∈ dict[str, object] ← check(pages, tied, "ambiguous")
+require(words(ambiguous["candidates"]) == ["observed % page", "observed % channel"] and not ("holdout" in ambiguous), ambiguous)
+check(packets.replace(assignment, assignment + " + 12345"), calls, "no_match")
+check(packets.replace(assignment, assignment + " + int(element_count == 11)"), calls, "holdout_failed")
+check(packets.replace("header + body", "header"), calls, "insufficient_evidence")
+run(packets, calls + "holdout\tupload\t7\t4\t3\n", "duplicate probe")
+run(packets, calls + "peer\tupload\t1\t2\t3\n", "excluded from all peer")
+run(packets.replace("bytes(size)", "upload(11, 6, 2) + bytes(size)"), calls, "peer called the target")
+# Change the trusted peer while keeping the producer and consumer fixed.
+# Same spelling in a different consumer can challenge an existing convention.
+other ∈ str ← """
+def save(payload \u2208 bytes, limit \u2208 int) \u2192 bytes:
+    return payload[:limit]
+
+
+def unrelated(n \u2208 int) \u2192 bytes:
+    payload \u2208 bytes \u2190 bytes(n)
+    buffer_size_in_bytes \u2208 int \u2190 n + 1
+    return save(payload, buffer_size_in_bytes)
+"""
+check(packets + other, calls + "peer\tunrelated\t8\n", "insufficient_evidence")
+print("Rejected ambiguous, unsupported, conflicting, leaky and failed holdout evidence")
+
+# Call the existing RHS byte rule as the producer. Delete its multiplication
+# in a private copy. Neither the convention table nor rule sees the solver.
+rule ∈ str ← root.joinpath("rhs_names.pi").read_text()
+require(int(rule.count("return count \u00d7 width")) == 1, "cannot locate byte rule")
+adapter ∈ str ← packets.replace(assignment, 'buffer_size_in_bytes \u2208 int \u2190 predicted("byte-count", {"element_count": element_count, "bytes_per_element": bytes_per_element})')
+require(adapter != packets, "producer adapter unchanged")
+check(rule + "\n" + adapter, calls, "agreement_tested")
+mutant ∈ str ← str(rule.replace("return count \u00d7 width", "return count")) + "\n" + adapter
+inferred ∈ dict[str, object] ← check(mutant, calls, "recovered")
+require(str(inferred["repair"]) == "observed \u00d7 bytes_per_element", inferred)
+execute(corrected(mutant, inferred) + verify, "28 66 36\n")
+print("Recovered the lost factor across a call into a mutated copy of rhs_names.pi")
