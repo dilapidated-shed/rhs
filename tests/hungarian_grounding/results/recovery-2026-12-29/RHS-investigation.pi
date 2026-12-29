@@ -1,0 +1,730 @@
+"""Audit the Hungarian replay. No changes to the source under test.
+
+Run this file with dilapidated-shed/ithon d6e83969f82512e920fb17b44326cb54f31d015c
+and one argument, the absolute directory of a trusted dilapidated-shed/rhs
+checkout at c87dc0f62c940d218da0b53804309362d2c8246a. TSV on stdout.
+RHS logs hashes of its temporary imports on stderr. Fit before any challenge.
+The generator below follows tests/hungarian_grounding/test-peers.pi.
+"""
+import ast
+import hashlib
+import sys
+import tempfile
+from pathlib import Path
+from builtins import AssertionError, list, dict, ValueError, ZeroDivisionError, getattr, isinstance, type
+
+
+argv ∈ list[str] ← list(sys.argv)
+root ∈ str ← argv[1]
+sys.path.insert(0, root)
+checks ∈ dict[str, str] ← {
+    "tests/hungarian_grounding/test-peers.pi": "18c63ea8eebb9c3683c52fc1df58c69ad380f8ce5bf11554a38914fff5fba235",
+    "review.pi": "2fa5470ef769e903b2d310d13c7962e5bd1bf39ae563325eac5bb28ca0164c38",
+    "function_recovery.pi": "085e3f936520f035d2241152d4d7d344a378582b9d65e5502fb13fcc5d69bcdc",
+    "recovery.pi": "3f30db145f7124b2d9625c2a7b0f948958f9547368d9168c023ce046539275cf",
+    "difference.pi": "4557043558370ece669dad628e26d99b9cc49f180ca1c16a0356b94fd33777a1",
+    "recovery_sites.pi": "27a6c49b7324458e1a1a5f69dec835f9db94eefbae084f251406d88fcb611c95",
+    "probe_functions.pi": "a72fca7952ac36bf31a3e9517c8af5130305aac7ff7d02d1910765a102d4837a",
+    "probe_peers.pi": "c3147ecb29f1a42b30e7e37a785ce6fa840295f2e2fbe15b99915c5aeb448b95",
+    "probe_inputs.pi": "2dd10c3bd9cf6fb0e660713d7956cffbc262f8807587596b4a1e0aecf2459826",
+    "tests/hungarian_grounding/fixtures.pi": "366e5d6c334a88a50fe895d30a8f5e4bad303909038e5c97559a7fbbe50c981a",
+    "tests/hungarian_grounding/primitives.tsv": "3fea109061c4aa64d78f82cf74d506a761219b3c9215608f18a9b36e9d37129b",
+}
+for filename in checks:
+    if str(hashlib.sha256(Path(root).joinpath(filename).read_bytes()).hexdigest()) != checks[filename]:
+        raise AssertionError("source changed at " + filename)
+sys.path.insert(0, root + "/tests/hungarian_grounding")
+import fixtures
+
+def require(condition ∈ bool, message ∈ str) → None:
+    if not condition:
+        raise AssertionError(message)
+
+def definition(name ∈ str, behavior ∈ str, alternate ∈ bool) → str:
+    # Give the two examples different expressions for the same computation.
+    primary ∈ dict[str, str] ← {
+        "byte-count": "x \u00d7 y", "element-count": "x",
+        "row": "x // y", "column": "x % y", "index": "x",
+        "WORD": "x % 65536", "DWORD": "x % 4294967296"
+    }
+    other ∈ dict[str, str] ← {
+        "byte-count": "y \u00d7 x",
+        "row": "(x - x % y) // y", "column": "x - y \u00d7 (x // y)", "index": "x + y - y",
+        "WORD": "x & 65535", "DWORD": "x & 4294967295"
+    }
+    expression ∈ str ← other[behavior] if alternate else primary[behavior]
+    formal ∈ str ← "x \u2208 int"
+    if behavior != "WORD" and behavior != "DWORD":
+        formal ← formal + ", y \u2208 int"
+    return "def " + name + "(" + formal + ") \u2192 int:\n    return " + expression + "\n"
+
+def exemplars(edges ∈ list[dict[str, str]], form ∈ str) → str:
+    # Training cases include ce, but training edges deliberately withhold it.
+    source ∈ str ← ""
+    counts ∈ dict[str, int] ← {}
+    for edge in edges:
+        if edge["partition"] == "train" and edge["form"] == form:
+            facet ∈ str ← edge["facet"]
+            require(facet != "element-count", "withheld operation in training edges")
+            source ← source + definition(edge["on"], facet, facet in counts)
+            counts[facet] ← int(counts.get(facet, 0)) + 1
+    require(len(counts) == 6, "training facet count")
+    for facet in counts:
+        require(counts[facet] == 2, "training example count for " + facet)
+    return source
+
+def heldout(cases ∈ list[dict[str, object]], form ∈ str, opaque ∈ dict[str, str]) → dict[str, list[dict[str, object]]]:
+    grouped ∈ dict[str, list[dict[str, object]]] ← {}
+    spelling ∈ str ← "abbreviated" if form == "nonsense" else form
+    for case in cases:
+        if case["partition"] == "heldout" and case["form"] == spelling:
+            name ∈ str ← str(case["name"])
+            if form == "nonsense":
+                name ← opaque[str(case["claim"])] + str(case["stem"])
+            if not grouped.__contains__(name):
+                grouped[name] ← []
+            grouped[name].append(case)
+    require(len(grouped) == 28, "held-out name count")
+    return grouped
+
+
+from ithon_frontend import check_source
+from probe_functions import load, call
+from probe_peers import peers, prefix
+from probe_inputs import counts, unary, samples
+from function_recovery import measurements
+from difference import Step, solve, forms, render, apply, difference, predicts
+
+
+def program(name ∈ str, expression ∈ str, width ∈ int) → str:
+    params ∈ str ← "x \u2208 int" if width == 1 else "x \u2208 int, y \u2208 int"
+    return "def " + name + "(" + params + ") \u2192 int:\n    return " + expression + "\n"
+
+
+def module(folder ∈ str, stem ∈ str, source ∈ str) → object:
+    path ∈ str ← folder + "/" + stem + ".pi"
+    Path(path).write_text(source)
+    return load(path, "_audit_" + stem)
+
+
+# Each candidate expression is checked and run as actual Ithon, including
+# the edited functions. Cache only code, never responses or fit decisions.
+compiled ∈ dict[str, object] ← {}
+
+
+def compile_set(folder ∈ str, width ∈ int, expressions ∈ list[str]) → None:
+    source ∈ str ← ""
+    names ∈ dict[str, str] ← {}
+    for expression in expressions:
+        key ∈ str ← str(width) + expression
+        if key in compiled or key in names:
+            continue
+        name ∈ str ← "try" + str(len(names))
+        names[key] ← name
+        source ← source + program(name, expression, width)
+    if source:
+        batch ∈ object ← module(folder, "batch" + str(len(compiled)), source)
+        for item in names:
+            compiled[item] ← getattr(batch, names[item])
+
+
+def fits(function ∈ object, rows ∈ list[list[int]], observed ∈ list[int], delta ∈ list[int]) → bool:
+    for index in range(len(rows)):
+        try:
+            if int(call(function, rows[index])) - observed[index] != delta[index]:
+                return False
+        except ZeroDivisionError:
+            return False
+    return True
+
+
+def candidates(folder ∈ str, edits ∈ dict[str, str], rows ∈ list[list[int]],
+               observed ∈ list[int], delta ∈ list[int]) → dict[str, str]:
+    width ∈ int ← len(rows[0])
+    compile_set(folder, width, list(edits.values()))
+    result ∈ dict[str, str] ← {}
+    for site in edits:
+        expr ∈ str ← edits[site]
+        if fits(compiled[str(width) + expr], rows, observed, delta):
+            result[site] ← expr
+    return result
+
+
+# The only literal prior is a positive period for unary x % M. At -1
+# the result must be M - 1. Do not inspect any peer source or name here.
+def period(rows ∈ list[list[int]], wanted ∈ list[int]) → int:
+    if len(rows[0]) != 1 or not ([-1] in rows):
+        return 0
+    proposed ∈ int ← wanted[rows.index([-1])] + 1
+    if proposed < 1:
+        return 0
+    for index in range(len(rows)):
+        if rows[index][0] % proposed != wanted[index]:
+            return 0
+    return proposed
+
+
+# Negative control for recovery. This arm cannot see the candidate, its
+# output, the difference or any name. It synthesizes a whole answer.
+def blind(folder ∈ str, rows ∈ list[list[int]], wanted ∈ list[int]) → dict[str, str]:
+    choices ∈ dict[str, str] ← {"x": "x"}
+    if len(rows[0]) == 2:
+        choices["y"] ← "y"
+        for op in ["+", "-", "\u00d7", "//", "%"]:
+            choices[op] ← "x " + op + " y"
+            if op in ["-", "//", "%"]:
+                choices["reverse " + op] ← "y " + op + " x"
+    modulus ∈ int ← period(rows, wanted)
+    if modulus:
+        choices["period"] ← "x % " + str(modulus)
+    zero ∈ list[int] ← []
+    for row in rows:
+        zero.append(0)
+    return candidates(folder, choices, rows, zero, wanted)
+
+
+def sign(node ∈ object) → str:
+    table ∈ dict[str, str] ← {"Add": "+", "Sub": "-", "Mult": "\u00d7", "FloorDiv": "//", "Mod": "%"}
+    return table[str(type(node.op).__name__)]
+
+
+def binary(left ∈ str, operator ∈ str, right ∈ str) → str:
+    return "(" + left + " " + operator + " " + right + ")"
+
+
+def show(node ∈ object) → str:
+    if isinstance(node, ast.Name):
+        return str(node.id)
+    if isinstance(node, ast.Constant):
+        return str(int(node.value))
+    if isinstance(node, ast.BinOp):
+        return binary(show(node.left), sign(node), show(node.right))
+    raise ValueError("outside the arithmetic tree")
+
+
+# Enumerate one edit at a time, keeping the context around the edited node.
+# Retain distinct paths even if two edits yield equal values.
+def local(node ∈ object, path ∈ str, names ∈ list[str], modulus ∈ int) → dict[str, str]:
+    result ∈ dict[str, str] ← {}
+    original ∈ str ← show(node)
+    steps ∈ list[Step] ← forms(len(names))
+    for step in steps:
+        wrapped ∈ str ← render(step, names, original)
+        result[path + " insert " + str(render(step, names, "_"))] ← "(" + wrapped + ")"
+    if not isinstance(node, ast.BinOp):
+        return result
+    left ∈ str ← show(node.left)
+    right ∈ str ← show(node.right)
+    operator ∈ str ← sign(node)
+    result[path + " keep left"] ← left
+    result[path + " keep right"] ← right
+    for change in ["+", "-", "\u00d7", "//", "%"]:
+        if change != operator:
+            result[path + " " + operator + " to " + change] ← binary(left, change, right)
+    if modulus and operator == "%" and isinstance(node.right, ast.Constant) and int(node.right.value) != modulus:
+        result[path + ".R change modulus"] ← binary(left, "%", str(modulus))
+    first ∈ dict[str, str] ← local(node.left, path + ".L", names, modulus)
+    second ∈ dict[str, str] ← local(node.right, path + ".R", names, modulus)
+    for location in first:
+        result[location] ← binary(first[location], operator, right)
+    for location in second:
+        result[location] ← binary(left, operator, second[location])
+    return result
+
+
+# Enumerate all ordered pairs of the original steps. No new operations,
+# constants, peer information or changed inputs in this depth control.
+def deeper(names ∈ list[str], rows ∈ list[list[int]], observed ∈ list[int],
+           wanted ∈ list[int], expr ∈ str) → dict[str, str]:
+    result ∈ dict[str, str] ← {}
+    steps ∈ list[Step] ← forms(len(names))
+    for first in steps:
+        middle ∈ list[int] ← []
+        try:
+            for index in range(len(rows)):
+                middle.append(apply(first, observed[index], rows[index]))
+        except ValueError:
+            continue
+        gap ∈ list[int] ← difference(wanted, middle)
+        for last in steps:
+            if predicts(last, rows, middle, gap):
+                pair_label ∈ str ← render(last, names, "(" + str(render(first, names, "obs")) + ")")
+                result[pair_label] ← render(last, names, "(" + str(render(first, names, expr)) + ")")
+    return result
+
+
+def challenge_rows(group ∈ dict[str, object], subject ∈ object, discovery ∈ list[list[int]]) → list[list[int]]:
+    sources ∈ list[object] ← list(group.values())
+    sources.append(subject)
+    width ∈ int ← len(discovery[0])
+    reserved ∈ list[list[int]] ← []
+    original ∈ list[list[int]] ← samples(width, False, sources)
+    for entry in original:
+        if not (entry in discovery):
+            reserved.append(entry)
+    extra ∈ list[list[int]] ← []
+    if width == 2:
+        for a in [0, 5, 11, 37, 70, 1001, 65789, 4294967329]:
+            for b in [7, 9, 19, 29]:
+                extra.append([a, b])
+    else:
+        for limit in [257, 65536, 4294967296, 18446744073709551616]:
+            for offset in [-33, -3, 3, 33]:
+                extra.append([limit + offset])
+                extra.append([-limit + offset])
+    require(len(extra) == 32, "extra challenge count")
+    for other in extra:
+        require(not (other in discovery) and not (other in reserved), "overlap with original probes")
+        reserved.append(other)
+    return reserved
+
+
+def label(choices ∈ dict[str, str]) → str:
+    if not choices:
+        return "none"
+    if len(choices) > 1:
+        return "tie " + str(len(choices)) + " [" + str(" | ".join(list(choices.keys()))) + "]"
+    options ∈ list[str] ← list(choices.keys())
+    return options[0]
+
+
+def validate(folder ∈ str, choices ∈ dict[str, str], held ∈ dict[str, object]) → str:
+    if len(choices) != 1:
+        return label(choices)
+    rows ∈ list[list[int]] ← list(held["inputs"])
+    observed ∈ list[int] ← list(held["observed"])
+    gap ∈ list[int] ← list(held["delta"])
+    options ∈ list[str] ← list(choices.values())
+    expression ∈ str ← options[0]
+    compile_set(folder, len(rows[0]), [expression])
+    if not fits(compiled[str(len(rows[0])) + expression], rows, observed, gap):
+        return "rejected " + label(choices)
+    return "passed " + label(choices)
+
+# Second experiment. Translate the observed error through an unchanged
+# context before calling the original RHS solver at each reachable node.
+# Propagate exactly through +, - and integer products only. Ignore rows
+# where a zero sibling masks this child. Keep all matching locations.
+def translate(operator ∈ str, branch ∈ str, gap ∈ list[int], sibling ∈ list[int]) → list[int]:
+    translated ∈ list[int] ← []
+    for index in range(len(gap)):
+        change ∈ int ← gap[index]
+        if operator == "\u00d7":
+            if not sibling[index] or change % sibling[index] != 0:
+                return []
+            translated.append(change // sibling[index])
+        elif operator == "-" and branch == "R":
+            translated.append(-change)
+        elif operator in ["+", "-"]:
+            translated.append(change)
+        else:
+            return []
+    return translated
+
+
+def values_at(folder ∈ str, node ∈ object, rows ∈ list[list[int]]) → list[int]:
+    expr ∈ str ← show(node)
+    width ∈ int ← len(rows[0])
+    compile_set(folder, width, [expr])
+    values ∈ list[int] ← []
+    for row in rows:
+        values.append(call(compiled[str(width) + expr], row))
+    return values
+
+
+def descend(folder ∈ str, node ∈ object, path ∈ str, names ∈ list[str], rows ∈ list[list[int]],
+            observed ∈ list[int], delta ∈ list[int], operator ∈ str, branch ∈ str,
+            sibling ∈ list[int]) → dict[str, str]:
+    active ∈ list[list[int]] ← []
+    actual ∈ list[int] ← []
+    gaps ∈ list[int] ← []
+    factors ∈ list[int] ← []
+    for i in range(len(rows)):
+        if operator == "\u00d7" and sibling[i] == 0:
+            if delta[i] != 0:
+                return {}
+            # Every well-defined child would work here. Dropping the entire
+            # path would turn a tie into a false localization.
+            continue
+        active.append(rows[i])
+        actual.append(observed[i])
+        gaps.append(delta[i])
+        factors.append(sibling[i])
+    return propagate(folder, node, path + "." + branch, names, active, actual,
+                     translate(operator, branch, gaps, factors))
+
+
+def propagate(folder ∈ str, node ∈ object, path ∈ str, names ∈ list[str],
+              rows ∈ list[list[int]], observed ∈ list[int], delta ∈ list[int]) → dict[str, str]:
+    result ∈ dict[str, str] ← {}
+    if not delta:
+        return result
+    steps ∈ list[Step] ← solve(rows, observed, delta)
+    for step in steps:
+        if not str(step.operator):
+            result["identity"] ← show(node)
+            return result
+        key ∈ str ← path + " insert " + str(render(step, names, "_"))
+        result[key] ← "(" + str(render(step, names, show(node))) + ")"
+    if not isinstance(node, ast.BinOp):
+        return result
+    operator ∈ str ← sign(node)
+    if operator in ["%", "//"]:
+        return result
+    left ∈ list[int] ← values_at(folder, node.left, rows)
+    right ∈ list[int] ← values_at(folder, node.right, rows)
+    first ∈ dict[str, str] ← descend(folder, node.left, path, names, rows, left, delta, operator, "L", right)
+    second ∈ dict[str, str] ← descend(folder, node.right, path, names, rows, right, delta, operator, "R", left)
+    for location in first:
+        result[location] ← binary(first[location], operator, show(node.right))
+    for location in second:
+        result[location] ← binary(show(node.left), operator, second[location])
+    return result
+
+
+def trial(folder ∈ str, training ∈ object, subject ∈ object, node ∈ object,
+          name ∈ str, fit_rows ∈ list[list[int]]) → dict[str, str]:
+    width ∈ int ← len(fit_rows[0])
+    names ∈ list[str] ← ["x"] if width == 1 else ["x", "y"]
+    examples ∈ dict[str, object] ← peers(training, name, width)
+    result ∈ dict[str, str] ← dict(peers=str(len(examples)), original=show(node), fit="0",
+        base="insufficient_evidence", depth="-", local="-", blind="-", post_mod="-",
+        revised="-", reserved="0", witness="-", predicted="-", residual="-", options="0", propagate="-", pushed_expr="-", rewrite="-", rewritten_expr="-")
+    if len(examples) < 2:
+        return result
+    function ∈ object ← getattr(subject, name)
+    try:
+        fit ∈ dict[str, object] ← measurements(examples, function, fit_rows)
+    except ValueError:
+        result["base"] ← "inconsistent_peers_or_error"
+        return result
+    wanted ∈ list[int] ← list(fit["expected"])
+    observed ∈ list[int] ← list(fit["observed"])
+    delta ∈ list[int] ← list(fit["delta"])
+    result["fit"] ← str(len(fit_rows))
+    for i in range(len(delta)):
+        if delta[i] != 0:
+            result["witness"] ← str(fit_rows[i]) + " gives " + str(observed[i]) + " vs " + str(wanted[i])
+            result["residual"] ← str(delta[i])
+            break
+    expr ∈ str ← show(node)
+    old ∈ dict[str, str] ← {}
+    steps ∈ list[Step] ← solve(fit_rows, observed, delta)
+    for step in steps:
+        old[str(render(step, names, "obs"))] ← str(render(step, names, expr))
+    two ∈ dict[str, str] ← {}
+    if not old:
+        two ← deeper(names, fit_rows, observed, wanted, expr)
+    synthesis ∈ dict[str, str] ← blind(folder, fit_rows, wanted)
+    modulus ∈ int ← period(fit_rows, wanted)
+    post ∈ dict[str, str] ← {}
+    if modulus:
+        post ← candidates(folder, {"obs % M": expr + " % " + str(modulus)}, fit_rows, observed, delta)
+    changes ∈ dict[str, str] ← {}
+    replacements ∈ dict[str, str] ← {}
+    if observed == wanted:
+        changes["identity"] ← expr
+        replacements["identity"] ← expr
+    else:
+        options ∈ dict[str, str] ← local(node, "root", names, modulus)
+        result["options"] ← str(len(options))
+        changes ← candidates(folder, options, fit_rows, observed, delta)
+        # A distinct arm assumes substitution or removal only. It never sees
+        # a reserved outcome from the larger search, even when that search tied.
+        for site in changes:
+            if not (" insert " in site):
+                replacements[site] ← changes[site]
+    pushed ∈ dict[str, str] ← propagate(folder, node, "root", names, fit_rows, observed, delta)
+    # Recheck complete expressions on all fit rows, including masked rows.
+    pushed ← candidates(folder, pushed, fit_rows, observed, delta)
+    if len(pushed) == 1:
+        result["pushed_expr"] ← pushed[label(pushed)]
+    if len(replacements) == 1:
+        result["rewritten_expr"] ← replacements[label(replacements)]
+    # No challenge is a tiebreaker. No refitting after a failed challenge.
+    result["local"] ← label(changes)
+    if len(changes) == 1:
+        result["revised"] ← changes[label(changes)]
+    if len(synthesis) == 1:
+        result["predicted"] ← synthesis[label(synthesis)]
+    if len(old) != 1 and len(changes) != 1 and len(two) != 1 and len(synthesis) != 1 and len(post) != 1 and len(pushed) != 1 and len(replacements) != 1:
+        result["propagate"] ← label(pushed)
+        result["rewrite"] ← label(replacements)
+        result["base"] ← label(old)
+        result["blind"] ← label(synthesis)
+        result["depth"] ← label(two)
+        return result
+    reserved ∈ list[list[int]] ← challenge_rows(examples, function, fit_rows)
+    held ∈ dict[str, object] ← measurements(examples, function, reserved)
+    result["reserved"] ← str(len(reserved))
+    result["propagate"] ← validate(folder, pushed, held)
+    result["rewrite"] ← validate(folder, replacements, held)
+    result["base"] ← validate(folder, old, held)
+    result["local"] ← validate(folder, changes, held)
+    result["blind"] ← validate(folder, synthesis, held)
+    if not old:
+        result["depth"] ← validate(folder, two, held)
+    if modulus:
+        result["post_mod"] ← validate(folder, post, held)
+    return result
+
+
+def inspect_one(folder ∈ str, training ∈ object, source ∈ str, tag ∈ str,
+                short ∈ bool) → dict[str, dict[str, str]]:
+    tree ∈ object ← check_source(source, tag + ".pi")
+    definitions ∈ list[object] ← tree.body
+    target ∈ object ← module(folder, tag, source)
+    results ∈ dict[str, dict[str, str]] ← {}
+    for item in definitions:
+        statements ∈ list[object] ← item.body
+        params ∈ list[object] ← item.args.args
+        require(len(statements) == 1 and isinstance(statements[0], ast.Return), "unsupported return shape")
+        require(isinstance(item, ast.FunctionDef) and len(params) in [1, 2], "unsupported signature")
+        name ∈ str ← item.name
+        require(not (name in results), "duplicate name")
+        initial ∈ list[list[int]] ← unary() if len(params) == 1 else counts()
+        discovery ∈ list[list[int]] ← initial[:6] if len(params) == 1 else initial[:24]
+        if short:
+            discovery ← [[0], [1], [2], [3], [7]]
+        results[name] ← trial(folder, training, target, statements[0].value, name, discovery)
+    return results
+
+
+fields ∈ list[str] ← ["peers", "original", "fit", "base", "depth", "post_mod", "options",
+                      "local", "revised", "blind", "predicted", "reserved", "witness", "residual", "propagate", "pushed_expr", "rewrite", "rewritten_expr",
+                      "subtotal_side", "subtotal_status", "subtotal"]
+
+
+def emit(arm ∈ str, spelling ∈ str, name ∈ str, role ∈ str, implementation ∈ str, truth ∈ str,
+         result ∈ dict[str, str]) → None:
+    values ∈ list[str] ← [arm, spelling, name, role, implementation, truth]
+    for field in fields:
+        values.append(str(result.get(field, "-")))
+    print("\t".join(values))
+
+
+def replay(folder ∈ str, form ∈ str, corpus ∈ dict[str, object]) → None:
+    cases ∈ list[dict[str, object]] ← list(corpus["cases"])
+    edges ∈ list[dict[str, str]] ← list(corpus["edges"])
+    kinds ∈ list[dict[str, str]] ← list(corpus["primitives"])
+    opaque ∈ dict[str, str] ← {}
+    for kind in kinds:
+        opaque[kind["facet"]] ← kind["nonsense"]
+    grouped ∈ dict[str, list[dict[str, object]]] ← heldout(cases, form, opaque)
+    training_text ∈ str ← exemplars(edges, form)
+    token ∈ str ← form.replace("-", "")
+    training ∈ object ← module(folder, "training" + token, training_text)
+    nrows ∈ int ← 0
+    tally ∈ dict[str, int] ← {"confirmed": 0, "unknown": 0, "recovered": 0, "miss": 0, "local": 0, "rewrite": 0, "blind": 0, "depth": 0, "post_mod": 0, "added": 0, "unchanged": 0}
+    for index in range(3):
+        tag ∈ str ← token + str(index)
+        selected ∈ dict[str, dict[str, object]] ← {}
+        source ∈ str ← ""
+        for name in grouped:
+            if index < len(grouped[name]):
+                row ∈ dict[str, object] ← grouped[name][index]
+                source ← source + definition(name, str(row["behavior"]), False)
+                selected[name] ← row
+        results ∈ dict[str, dict[str, str]] ← inspect_one(folder, training, source, tag, False)
+        require(len(results) == len(selected), "missing case")
+        unseen ∈ str ← ""
+        additional ∈ str ← ""
+        for subject in results:
+            facts ∈ dict[str, object] ← selected[subject]
+            truth ∈ str ← "agreement" if facts["agrees"] == True else "conflict"
+            emit("original", form, subject, str(facts["claim"]), str(facts["behavior"]), truth, results[subject])
+            nrows ← nrows + 1
+            info ∈ dict[str, str] ← results[subject]
+            bucket ∈ str ← "miss"
+            if info["peers"] == "0":
+                bucket ← "unknown"
+                require(info["local"] == "-" and info["reserved"] == "0", "unlicensed edit")
+            elif truth == "agreement":
+                bucket ← "confirmed"
+                require(info["local"] == "passed identity" and info["base"] == "passed obs", "changed agreement")
+            elif info["base"].startswith("passed "):
+                bucket ← "recovered"
+            else:
+                require(info["base"] == "none", "unexpected earlier decision")
+                for column in ["local", "rewrite", "blind", "depth", "post_mod"]:
+                    if info[column].startswith("passed "):
+                        tally[column] ← tally[column] + 1
+            tally[bucket] ← tally[bucket] + 1
+            if results[subject]["peers"] == "0":
+                # Explicit intervention. This external convention is new evidence.
+                unseen ← unseen + definition(subject, str(facts["behavior"]), False)
+                if not additional:
+                    group ∈ str ← prefix(subject)
+                    additional ← program(group + "Packet", "x", 2) + program(group + "Frame", "(x + y) - y", 2)
+        if unseen:
+            enriched ∈ object ← module(folder, "enriched" + tag, training_text + additional)
+            followup ∈ dict[str, dict[str, str]] ← inspect_one(folder, enriched, unseen, "added" + tag, False)
+            for key in followup:
+                example ∈ dict[str, object] ← selected[key]
+                correct ∈ str ← "agreement" if example["agrees"] == True else "conflict"
+                if correct == "agreement":
+                    require(followup[key]["base"] == "passed obs", "spurious edit")
+                    tally["unchanged"] ← tally["unchanged"] + 1
+                else:
+                    require(followup[key]["base"] == "passed obs // y", "failed convention intervention")
+                    tally["added"] ← tally["added"] + 1
+                emit("added_peers", form, key, str(example["claim"]), str(example["behavior"]), correct, followup[key])
+    require(nrows == 68, "replay count")
+    require(tally == {"confirmed": 24, "unknown": 8, "recovered": 12, "miss": 24, "local": 16, "rewrite": 24, "blind": 24, "depth": 4, "post_mod": 4, "added": 4, "unchanged": 4}, str(tally))
+
+
+
+def parsed(expr ∈ str) → object:
+    tree ∈ object ← check_source(program("kmSample", expr, 2), "view.pi")
+    definitions ∈ list[object] ← tree.body
+    body ∈ list[object] ← definitions[0].body
+    return body[0].value
+
+
+def component(node ∈ object, side ∈ str) → str:
+    require(sign(node) == "+", "view requires the original addition")
+    return show(node.left) if side == "left" else show(node.right)
+
+
+# A new intervention supplies a second observable. The fixture specifies
+# which summand also goes to a consumer. No peer knows the damaged tree.
+def paired(folder ∈ str, tag ∈ str, first ∈ str, second ∈ str, candidate ∈ str,
+           side ∈ str, alpha ∈ str, beta ∈ str, arm ∈ str) → dict[str, str]:
+    source ∈ str ← program("kmAlpha", first, 2) + program("kmBeta", second, 2)
+    source ← source + program("vnAlpha", alpha, 2) + program("vnBeta", beta, 2)
+    training ∈ object ← module(folder, "paired" + tag + arm, source)
+    total ∈ dict[str, object] ← peers(training, "kmSample", 2)
+    subtotal ∈ dict[str, object] ← peers(training, "vnSample", 2)
+    require(len(total) == 2 and len(subtotal) == 2, "missing examples")
+    node ∈ object ← parsed(candidate)
+    part ∈ str ← component(node, side)
+    actual ∈ object ← module(folder, "pairsubject" + tag + arm,
+                              program("kmSample", candidate, 2) + program("vnSample", part, 2))
+    initial ∈ list[list[int]] ← counts()
+    rows ∈ list[list[int]] ← initial[:24]
+    fit ∈ dict[str, object] ← measurements(total, actual.kmSample, rows)
+    use ∈ dict[str, object] ← measurements(subtotal, actual.vnSample, rows)
+    edits ∈ dict[str, str] ← propagate(folder, node, "root", ["x", "y"], rows, list(fit["observed"]), list(fit["delta"]))
+    edits ← candidates(folder, edits, rows, list(fit["observed"]), list(fit["delta"]))
+    parts ∈ dict[str, str] ← {}
+    for site in edits:
+        parts[site] ← component(parsed(edits[site]), side)
+    kept ∈ dict[str, str] ← candidates(folder, parts, rows, list(use["observed"]), list(use["delta"]))
+    require(len(edits) == 2 and len(kept) == 1, "expected two explanations and a discriminating subtotal")
+    frozen ∈ str ← label(kept)
+    selected ∈ dict[str, str] ← {frozen: edits[frozen]}
+    trials ∈ list[list[int]] ← challenge_rows(total, actual.kmSample, rows)
+    held ∈ dict[str, object] ← measurements(total, actual.kmSample, trials)
+    held_use ∈ dict[str, object] ← measurements(subtotal, actual.vnSample, trials)
+    decision ∈ str ← validate(folder, selected, held)
+    partial ∈ str ← validate(folder, kept, held_use)
+    require(decision == "passed " + frozen and partial == decision, "failed paired challenge")
+    result ∈ dict[str, str] ← {}
+    for field in fields:
+        result[field] ← "-"
+    result["peers"] ← "2+2"
+    result["original"] ← candidate
+    result["fit"] ← str(len(rows))
+    result["options"] ← str(len(edits))
+    result["propagate"] ← decision
+    result["pushed_expr"] ← edits[frozen]
+    result["reserved"] ← str(len(trials))
+    result["subtotal"] ← kept[frozen]
+    result["subtotal_status"] ← partial
+    result["subtotal_side"] ← side
+    return result
+
+
+# Separate planted faults. Only the harness sees the planted site and the
+# clean expression. The same opaque target name is reused in every module.
+def control(folder ∈ str, tag ∈ str, first ∈ str, second ∈ str, candidate ∈ str,
+            width ∈ int, short ∈ bool, planted ∈ str, clean ∈ str) → dict[str, str]:
+    source ∈ str ← program("kmAlpha", first, width)
+    if second:
+        source ← source + program("kmBeta", second, width)
+    training ∈ object ← module(folder, "teachers" + tag, source)
+    results ∈ dict[str, dict[str, str]] ← inspect_one(folder, training, program("kmSample", candidate, width),
+                                                      "subject" + tag, short)
+    report ∈ dict[str, str] ← results["kmSample"]
+    # Expectations are checked by the harness after the trial has finished.
+    expected ∈ dict[str, str] ← {
+        "changeside": "passed root.L.R insert _ % y", "symmetric": "tie 2",
+        "badfit": "rejected root.L.R insert _ // y", "double": "none",
+        "unchanged": "passed identity", "single": "-", "disagree": "-",
+        "switch": "passed identity", "prime": "passed root.R change modulus",
+        "weak": "rejected identity", "masked": "rejected identity"
+    }
+    if tag in expected:
+        require(report["local"].startswith(expected[tag]), str(report))
+    if tag == "single":
+        require(report["peers"] == "1" and report["base"] == "insufficient_evidence", tag)
+    if tag == "disagree":
+        require(report["base"] == "inconsistent_peers_or_error", tag)
+    if tag in ["symmetric", "double"]:
+        require(report["reserved"] == "0", tag)
+    emit("control", "opaque", tag, planted, candidate, clean, report)
+    return report
+
+
+def controls(folder ∈ str) → None:
+    q ∈ str ← "(x // y)"
+    r ∈ str ← "(x % y)"
+    # Two different peer implementations of k*q + r. One uses the
+    # quotient, the other uses the remainder to get the quotient.
+    for coeff in ["3", "7", "13"]:
+        first ∈ str ← "x + (" + coeff + " - y) \u00d7 (x // y)"
+        second ∈ str ← coeff + " \u00d7 ((x - x % y) // y) + x % y"
+        for side in ["left", "right"]:
+            start ∈ str ← binary(binary(coeff, "\u00d7", q), "+", r)
+            if side == "right":
+                start ← binary(r, "+", binary(q, "\u00d7", coeff))
+            for removed in [q, r]:
+                path ∈ str ← "root.L.R" if side == "left" else "root.R.L"
+                kind ∈ str ← "quotient"
+                op ∈ str ← "//"
+                if removed == r:
+                    path ← "root.R" if side == "left" else "root.L"
+                    kind ← "remainder"
+                    op ← "%"
+                damaged ∈ str ← start.replace(removed, "x")
+                tag ∈ str ← kind + side + coeff
+                report ∈ dict[str, str] ← control(folder, tag, first, second, damaged, 2, False, path, start)
+                require(report["propagate"] == report["local"], str(report))
+                if removed == q:
+                    require(report["propagate"] == "passed " + path + " insert _ " + op + " y", tag)
+                    require(report["pushed_expr"] == start, "wrong site " + tag)
+                else:
+                    require(report["propagate"].startswith("tie 2") and report["reserved"] == "0", tag)
+                    alpha ∈ str ← coeff + " \u00d7 (x // y)"
+                    beta ∈ str ← coeff + " \u00d7 ((x - x % y) // y)"
+                    pair ∈ dict[str, str] ← paired(folder, tag, first, second, damaged, side, alpha, beta, "a")
+                    require(pair["pushed_expr"] == start and pair["propagate"] == "passed " + path + " insert _ % y", tag)
+                    emit("subtotal", "opaque", tag, path, damaged, start, pair)
+                    alpha ← "(" + coeff + " - y) \u00d7 (x // y)"
+                    beta ← beta + " - (x - x % y)"
+                    alternative ∈ dict[str, str] ← paired(folder, tag, first, second, damaged, side, alpha, beta, "b")
+                    other_path ∈ str ← "root.L.L" if side == "left" else "root.R.R"
+                    require(alternative["propagate"] == "passed " + other_path + " insert _ - y", tag)
+                    emit("changed_subtotal", "opaque", tag, other_path, damaged, "(k-y)q + x", alternative)
+    left ∈ str ← "x + (3 - y) \u00d7 (x // y)"
+    right ∈ str ← "3 \u00d7 ((x - x % y) // y) + x % y"
+    broken ∈ str ← "3 \u00d7 x + (x % y)"
+    control(folder, "changeside", "4 \u00d7 (x % y)", "4 \u00d7 (x - y \u00d7 (x // y))", broken, 2, False, "root.L.R", "3r + r")
+    control(folder, "symmetric", "x + x // y", "((x - x % y) // y) + x", "x + x", 2, False, "two sites", "x + q")
+    control(folder, "badfit", left + " + x // 4", right + " + x // 4", broken, 2, False, "refute", "3q + r + x // 4")
+    control(folder, "double", left, right, "3 \u00d7 x + x", 2, False, "two omissions", "3q + r")
+    control(folder, "unchanged", left, right, "3 \u00d7 (x // y) + (x % y)", 2, False, "identity", "3q + r")
+    control(folder, "single", "x", "", "x \u00d7 y", 2, False, "one peer", "unknown")
+    control(folder, "disagree", "x", "x \u00d7 y", "x \u00d7 y", 2, False, "peers disagree", "unknown")
+    control(folder, "switch", "x \u00d7 y", "y \u00d7 x", "x \u00d7 y", 2, False, "identity", "x \u00d7 y")
+    control(folder, "prime", "x % 257", "x - (x // 257) \u00d7 257", "x % 65536", 1, False, "root.R", "x % 257")
+    control(folder, "weak", "x % 257", "x - (x // 257) \u00d7 257", "x % 65536", 1, True, "refute", "x % 257")
+    control(folder, "masked", left, right, "(3 \u00d7 (x // y) + (x % y)) + (x // 4)", 2, False, "refute", "3q + r")
+
+print("arm\tspelling\tname\tclaim\tcomputation\ttruth\t" + str("\t".join(fields)))
+data ∈ dict[str, object] ← fixtures.corpus(root)
+with tempfile.TemporaryDirectory() as temporary:
+    for spelling_name in ["abbreviated", "full-word", "nonsense"]:
+        replay(str(temporary), spelling_name, data)
+    controls(str(temporary))
+

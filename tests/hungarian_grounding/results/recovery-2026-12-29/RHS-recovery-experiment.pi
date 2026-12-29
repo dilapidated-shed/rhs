@@ -1,0 +1,156 @@
+"""Reproduce the 204 observations for dilapidated-shed/rhs, c87dc0f62c940d218da0b53804309362d2c8246a.
+
+Run with the pinned Ithon interpreter at d6e83969f82512e920fb17b44326cb54f31d015c.
+Pass the absolute RHS repository root and the absolute path to that interpreter
+as positional arguments. The report is TSV on stdout. Use trusted checkouts.
+The function generator and grouping come from tests/hungarian_grounding/test-peers.pi.
+Three spellings repeat the same 68 cases. The extra calls check the arithmetic
+of the inferred return transformation on new inputs, separate from selection.
+"""
+import hashlib
+"""Infer prefixes from training edges and judge new stems in separate modules."""
+import sys
+import subprocess
+import tempfile
+from pathlib import Path
+from builtins import AssertionError, list
+
+
+argv ∈ list[str] ← list(sys.argv)
+root ∈ str ← argv[1]
+runner ∈ str ← argv[2]
+checks ∈ dict[str, str] ← {
+    "review.pi": "2fa5470ef769e903b2d310d13c7962e5bd1bf39ae563325eac5bb28ca0164c38",
+    "function_recovery.pi": "085e3f936520f035d2241152d4d7d344a378582b9d65e5502fb13fcc5d69bcdc",
+    "recovery.pi": "3f30db145f7124b2d9625c2a7b0f948958f9547368d9168c023ce046539275cf",
+    "difference.pi": "4557043558370ece669dad628e26d99b9cc49f180ca1c16a0356b94fd33777a1",
+    "recovery_sites.pi": "27a6c49b7324458e1a1a5f69dec835f9db94eefbae084f251406d88fcb611c95",
+    "probe_functions.pi": "a72fca7952ac36bf31a3e9517c8af5130305aac7ff7d02d1910765a102d4837a",
+    "probe_peers.pi": "c3147ecb29f1a42b30e7e37a785ce6fa840295f2e2fbe15b99915c5aeb448b95",
+    "probe_inputs.pi": "2dd10c3bd9cf6fb0e660713d7956cffbc262f8807587596b4a1e0aecf2459826",
+    "tests/hungarian_grounding/fixtures.pi": "366e5d6c334a88a50fe895d30a8f5e4bad303909038e5c97559a7fbbe50c981a",
+    "tests/hungarian_grounding/primitives.tsv": "3fea109061c4aa64d78f82cf74d506a761219b3c9215608f18a9b36e9d37129b",
+}
+for filename in checks:
+    if str(hashlib.sha256(Path(root).joinpath(filename).read_bytes()).hexdigest()) != checks[filename]:
+        raise AssertionError("source changed at " + filename)
+sys.path.insert(0, root + "/tests/hungarian_grounding")
+import fixtures
+
+def require(condition ∈ bool, message ∈ str) → None:
+    if not condition:
+        raise AssertionError(message)
+
+def definition(name ∈ str, behavior ∈ str, alternate ∈ bool) → str:
+    # Give the two examples different expressions for the same computation.
+    primary ∈ dict[str, str] ← {
+        "byte-count": "x \u00d7 y", "element-count": "x",
+        "row": "x // y", "column": "x % y", "index": "x",
+        "WORD": "x % 65536", "DWORD": "x % 4294967296"
+    }
+    other ∈ dict[str, str] ← {
+        "byte-count": "y \u00d7 x",
+        "row": "(x - x % y) // y", "column": "x - y \u00d7 (x // y)", "index": "x + y - y",
+        "WORD": "x & 65535", "DWORD": "x & 4294967295"
+    }
+    expression ∈ str ← other[behavior] if alternate else primary[behavior]
+    formal ∈ str ← "x \u2208 int"
+    if behavior != "WORD" and behavior != "DWORD":
+        formal ← formal + ", y \u2208 int"
+    return "def " + name + "(" + formal + ") \u2192 int:\n    return " + expression + "\n"
+
+def exemplars(edges ∈ list[dict[str, str]], form ∈ str) → str:
+    # Training cases include ce, but training edges deliberately withhold it.
+    source ∈ str ← ""
+    counts ∈ dict[str, int] ← {}
+    for edge in edges:
+        if edge["partition"] == "train" and edge["form"] == form:
+            facet ∈ str ← edge["facet"]
+            require(facet != "element-count", "withheld operation in training edges")
+            source ← source + definition(edge["on"], facet, facet in counts)
+            counts[facet] ← int(counts.get(facet, 0)) + 1
+    require(len(counts) == 6, "training facet count")
+    for facet in counts:
+        require(counts[facet] == 2, "training example count for " + facet)
+    return source
+
+def heldout(cases ∈ list[dict[str, object]], form ∈ str, opaque ∈ dict[str, str]) → dict[str, list[dict[str, object]]]:
+    grouped ∈ dict[str, list[dict[str, object]]] ← {}
+    spelling ∈ str ← "abbreviated" if form == "nonsense" else form
+    for case in cases:
+        if case["partition"] == "heldout" and case["form"] == spelling:
+            name ∈ str ← str(case["name"])
+            if form == "nonsense":
+                name ← opaque[str(case["claim"])] + str(case["stem"])
+            if not grouped.__contains__(name):
+                grouped[name] ← []
+            grouped[name].append(case)
+    require(len(grouped) == 28, "held-out name count")
+    return grouped
+
+import json
+from builtins import dict
+data ∈ dict[str, object] ← fixtures.corpus(root)
+cases ∈ list[dict[str, object]] ← list(data["cases"])
+edges ∈ list[dict[str, str]] ← list(data["edges"])
+kinds ∈ list[dict[str, str]] ← list(data["primitives"])
+opaque ∈ dict[str, str] ← {}
+for kind in kinds:
+    opaque[kind["facet"]] ← kind["nonsense"]
+print("revision\tspelling\tname\tclaim\tcomputation\tground_truth\tstatus\toperation\tfit_calls\treserved_calls\textra_calls\textra_correct")
+for form in ["abbreviated", "full-word", "nonsense"]:
+    with tempfile.TemporaryDirectory() as folder:
+        training ∈ str ← str(folder) + "/training.pi"
+        path ∈ str ← str(folder) + "/candidates.pi"
+        Path(training).write_text(exemplars(edges, form))
+        grouped ∈ dict[str, list[dict[str, object]]] ← heldout(cases, form, opaque)
+        for index in range(3):
+            selected ∈ dict[str, dict[str, object]] ← {}
+            source ∈ str ← ""
+            for name in grouped:
+                if index < len(grouped[name]):
+                    row ∈ dict[str, object] ← grouped[name][index]
+                    source ← source + definition(name, str(row["behavior"]), False)
+                    selected[name] ← row
+            Path(path).write_text(source)
+            cmd ∈ list[str] ← [runner, root + "/review.pi", "--recover-peers", training, path]
+            process ∈ object ← subprocess.run(cmd, cwd=folder, capture_output=True, text=True, timeout=60)
+            require(int(process.returncode)==0, str(process.stderr))
+            replies ∈ list[str] ← process.stdout.splitlines()
+            for reply in replies:
+                result ∈ dict[str, object] ← json.loads(reply)
+                subject ∈ str ← str(result["function"])
+                original ∈ dict[str, object] ← selected.pop(subject)
+                decision ∈ str ← str(result["status"])
+                repair ∈ str ← str(result.get("repair", "-"))
+                fit ∈ dict[str, object] ← dict(result.get("fit", dict()))
+                held ∈ dict[str, object] ← dict(result.get("holdout", dict()))
+                nfit ∈ list[list[int]] ← list(fit.get("inputs", list()))
+                nheld ∈ list[list[int]] ← list(held.get("inputs", list()))
+                truth ∈ str ← "agreement" if original["agrees"] == True else "conflict"
+                tests ∈ int ← 0
+                correct ∈ int ← 0
+                if decision == "recovered":
+                    require(truth == "conflict", "spurious change " + subject)
+                    require(repair in ["observed \u00d7 y", "observed // y", "observed % y"], repair)
+                    code ∈ str ← definition(subject, str(original["behavior"]), False)
+                    revised ∈ str ← code + "\ndef revised(x \u2208 int, y \u2208 int) \u2192 int:\n    observed \u2208 int \u2190 " + subject + "(x, y)\n    return " + repair + "\n"
+                    answers ∈ list[str] ← []
+                    for a in [0, 69, 208, 853, 999, 7432, 65537, 923799]:
+                        for b in [11, 13, 17, 31]:
+                            require(not ([a, b] in nfit) and not ([a, b] in nheld), "repeated probe")
+                            revised ← revised + "print(revised(" + str(a) + ", " + str(b) + "))\n"
+                            reference ∈ dict[str, object] ← fixtures.behavior(dict(a=a, b=b), str(original["claim"]))
+                            answers.append(str(reference["value"]))
+                    replay ∈ str ← str(folder) + "/replay.pi"
+                    Path(replay).write_text(revised)
+                    proc ∈ object ← subprocess.run([runner, replay], text=True, capture_output=True, timeout=30)
+                    require(int(proc.returncode) == 0, str(proc.stderr))
+                    seen ∈ list[str] ← proc.stdout.splitlines()
+                    require(len(seen) == len(answers), "lost calls")
+                    tests ← len(answers)
+                    for sequence in range(tests):
+                        if seen[sequence] == answers[sequence]:
+                            correct ← correct + 1
+                print("c87dc0f62c940d218da0b53804309362d2c8246a", form, subject, original["claim"], original["behavior"], truth, decision, repair, len(nfit), len(nheld), tests, correct, sep="\t")
+            require(len(selected) == 0, "missing answer")

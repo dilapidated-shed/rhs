@@ -1,0 +1,205 @@
+revision	spelling	name	claim	computation	ground_truth	status	operation	fit_calls	reserved_calls	extra_calls	extra_correct
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	cbRaster	byte-count	byte-count	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	ceRaster	element-count	byte-count	conflict	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	cbPixel	byte-count	byte-count	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	cePixel	element-count	byte-count	conflict	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	cbSample	byte-count	byte-count	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	ceSample	element-count	byte-count	conflict	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	cbWave	byte-count	byte-count	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	ceWave	element-count	byte-count	conflict	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	iCell	index	index	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	rwCell	row	index	conflict	recovered	observed // y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	colCell	column	index	conflict	recovered	observed % y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	iSheet	index	index	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	rwSheet	row	index	conflict	recovered	observed // y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	colSheet	column	index	conflict	recovered	observed % y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	iScreen	index	index	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	rwScreen	row	index	conflict	recovered	observed // y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	colScreen	column	index	conflict	recovered	observed % y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	iPoint	index	index	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	rwPoint	row	index	conflict	recovered	observed // y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	colPoint	column	index	conflict	recovered	observed % y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	dwCounter	DWORD	DWORD	agreement	agreement_tested	-	6	9	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	wCounter	WORD	DWORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	dwTicks	DWORD	DWORD	agreement	agreement_tested	-	6	9	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	wTicks	WORD	DWORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	dwRegister	DWORD	DWORD	agreement	agreement_tested	-	6	9	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	wRegister	WORD	DWORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	dwPort	DWORD	DWORD	agreement	agreement_tested	-	6	9	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	wPort	WORD	DWORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	cbRaster	byte-count	element-count	conflict	recovered	observed × y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	ceRaster	element-count	element-count	agreement	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	cbPixel	byte-count	element-count	conflict	recovered	observed × y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	cePixel	element-count	element-count	agreement	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	cbSample	byte-count	element-count	conflict	recovered	observed × y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	ceSample	element-count	element-count	agreement	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	cbWave	byte-count	element-count	conflict	recovered	observed × y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	ceWave	element-count	element-count	agreement	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	iCell	index	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	rwCell	row	row	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	colCell	column	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	iSheet	index	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	rwSheet	row	row	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	colSheet	column	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	iScreen	index	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	rwScreen	row	row	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	colScreen	column	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	iPoint	index	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	rwPoint	row	row	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	colPoint	column	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	dwCounter	DWORD	WORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	wCounter	WORD	WORD	agreement	agreement_tested	-	6	8	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	dwTicks	DWORD	WORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	wTicks	WORD	WORD	agreement	agreement_tested	-	6	8	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	dwRegister	DWORD	WORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	wRegister	WORD	WORD	agreement	agreement_tested	-	6	8	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	dwPort	DWORD	WORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	wPort	WORD	WORD	agreement	agreement_tested	-	6	8	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	iCell	index	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	rwCell	row	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	colCell	column	column	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	iSheet	index	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	rwSheet	row	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	colSheet	column	column	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	iScreen	index	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	rwScreen	row	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	colScreen	column	column	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	iPoint	index	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	rwPoint	row	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	abbreviated	colPoint	column	column	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ByteCountRaster	byte-count	byte-count	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ElementCountRaster	element-count	byte-count	conflict	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ByteCountPixel	byte-count	byte-count	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ElementCountPixel	element-count	byte-count	conflict	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ByteCountSample	byte-count	byte-count	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ElementCountSample	element-count	byte-count	conflict	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ByteCountWave	byte-count	byte-count	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ElementCountWave	element-count	byte-count	conflict	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	IndexCell	index	index	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	RowNumberCell	row	index	conflict	recovered	observed // y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ColumnNumberCell	column	index	conflict	recovered	observed % y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	IndexSheet	index	index	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	RowNumberSheet	row	index	conflict	recovered	observed // y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ColumnNumberSheet	column	index	conflict	recovered	observed % y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	IndexScreen	index	index	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	RowNumberScreen	row	index	conflict	recovered	observed // y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ColumnNumberScreen	column	index	conflict	recovered	observed % y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	IndexPoint	index	index	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	RowNumberPoint	row	index	conflict	recovered	observed // y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ColumnNumberPoint	column	index	conflict	recovered	observed % y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	Unsigned32BitValueCounter	DWORD	DWORD	agreement	agreement_tested	-	6	9	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	Unsigned16BitValueCounter	WORD	DWORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	Unsigned32BitValueTicks	DWORD	DWORD	agreement	agreement_tested	-	6	9	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	Unsigned16BitValueTicks	WORD	DWORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	Unsigned32BitValueRegister	DWORD	DWORD	agreement	agreement_tested	-	6	9	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	Unsigned16BitValueRegister	WORD	DWORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	Unsigned32BitValuePort	DWORD	DWORD	agreement	agreement_tested	-	6	9	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	Unsigned16BitValuePort	WORD	DWORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ByteCountRaster	byte-count	element-count	conflict	recovered	observed × y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ElementCountRaster	element-count	element-count	agreement	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ByteCountPixel	byte-count	element-count	conflict	recovered	observed × y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ElementCountPixel	element-count	element-count	agreement	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ByteCountSample	byte-count	element-count	conflict	recovered	observed × y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ElementCountSample	element-count	element-count	agreement	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ByteCountWave	byte-count	element-count	conflict	recovered	observed × y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ElementCountWave	element-count	element-count	agreement	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	IndexCell	index	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	RowNumberCell	row	row	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ColumnNumberCell	column	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	IndexSheet	index	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	RowNumberSheet	row	row	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ColumnNumberSheet	column	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	IndexScreen	index	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	RowNumberScreen	row	row	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ColumnNumberScreen	column	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	IndexPoint	index	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	RowNumberPoint	row	row	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ColumnNumberPoint	column	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	Unsigned32BitValueCounter	DWORD	WORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	Unsigned16BitValueCounter	WORD	WORD	agreement	agreement_tested	-	6	8	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	Unsigned32BitValueTicks	DWORD	WORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	Unsigned16BitValueTicks	WORD	WORD	agreement	agreement_tested	-	6	8	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	Unsigned32BitValueRegister	DWORD	WORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	Unsigned16BitValueRegister	WORD	WORD	agreement	agreement_tested	-	6	8	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	Unsigned32BitValuePort	DWORD	WORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	Unsigned16BitValuePort	WORD	WORD	agreement	agreement_tested	-	6	8	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	IndexCell	index	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	RowNumberCell	row	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ColumnNumberCell	column	column	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	IndexSheet	index	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	RowNumberSheet	row	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ColumnNumberSheet	column	column	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	IndexScreen	index	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	RowNumberScreen	row	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ColumnNumberScreen	column	column	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	IndexPoint	index	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	RowNumberPoint	row	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	full-word	ColumnNumberPoint	column	column	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qxRaster	byte-count	byte-count	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qzRaster	element-count	byte-count	conflict	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qxPixel	byte-count	byte-count	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qzPixel	element-count	byte-count	conflict	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qxSample	byte-count	byte-count	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qzSample	element-count	byte-count	conflict	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qxWave	byte-count	byte-count	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qzWave	element-count	byte-count	conflict	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qCell	index	index	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zxCell	row	index	conflict	recovered	observed // y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qzxCell	column	index	conflict	recovered	observed % y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qSheet	index	index	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zxSheet	row	index	conflict	recovered	observed // y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qzxSheet	column	index	conflict	recovered	observed % y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qScreen	index	index	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zxScreen	row	index	conflict	recovered	observed // y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qzxScreen	column	index	conflict	recovered	observed % y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qPoint	index	index	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zxPoint	row	index	conflict	recovered	observed // y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qzxPoint	column	index	conflict	recovered	observed % y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zqCounter	DWORD	DWORD	agreement	agreement_tested	-	6	9	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zCounter	WORD	DWORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zqTicks	DWORD	DWORD	agreement	agreement_tested	-	6	9	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zTicks	WORD	DWORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zqRegister	DWORD	DWORD	agreement	agreement_tested	-	6	9	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zRegister	WORD	DWORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zqPort	DWORD	DWORD	agreement	agreement_tested	-	6	9	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zPort	WORD	DWORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qxRaster	byte-count	element-count	conflict	recovered	observed × y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qzRaster	element-count	element-count	agreement	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qxPixel	byte-count	element-count	conflict	recovered	observed × y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qzPixel	element-count	element-count	agreement	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qxSample	byte-count	element-count	conflict	recovered	observed × y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qzSample	element-count	element-count	agreement	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qxWave	byte-count	element-count	conflict	recovered	observed × y	24	111	32	32
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qzWave	element-count	element-count	agreement	insufficient_evidence	-	0	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qCell	index	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zxCell	row	row	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qzxCell	column	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qSheet	index	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zxSheet	row	row	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qzxSheet	column	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qScreen	index	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zxScreen	row	row	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qzxScreen	column	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qPoint	index	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zxPoint	row	row	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qzxPoint	column	row	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zqCounter	DWORD	WORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zCounter	WORD	WORD	agreement	agreement_tested	-	6	8	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zqTicks	DWORD	WORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zTicks	WORD	WORD	agreement	agreement_tested	-	6	8	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zqRegister	DWORD	WORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zRegister	WORD	WORD	agreement	agreement_tested	-	6	8	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zqPort	DWORD	WORD	conflict	no_match	-	6	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zPort	WORD	WORD	agreement	agreement_tested	-	6	8	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qCell	index	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zxCell	row	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qzxCell	column	column	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qSheet	index	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zxSheet	row	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qzxSheet	column	column	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qScreen	index	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zxScreen	row	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qzxScreen	column	column	agreement	agreement_tested	-	24	111	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qPoint	index	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	zxPoint	row	column	conflict	no_match	-	24	0	0	0
+c87dc0f62c940d218da0b53804309362d2c8246a	nonsense	qzxPoint	column	column	agreement	agreement_tested	-	24	111	0	0
